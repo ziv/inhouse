@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Desktop mail client with local LLM filtering and analysis",
+  "license": "MIT",
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "install-electron",
