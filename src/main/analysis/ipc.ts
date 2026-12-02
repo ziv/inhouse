@@ -1,12 +1,9 @@
-import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { AnalysisStatus, AnalyzedMessage } from '../../shared/analysis'
 import { IPC } from '../../shared/types'
 import { listAccounts } from '../accounts/store'
 import { appDatabase } from '../db/app'
-import { findCatalogModel } from '../models/catalog'
-import { getInstalledModel, modelPath } from '../models/store'
-import { ModelEngine } from './engine'
+import { holdModel } from './model'
 import { PROMPT_VERSION } from './prompt'
 import { runAnalysis } from './queue'
 import { AnalysisStore } from './store'
@@ -55,17 +52,14 @@ function broadcast(): void {
 /** Starts working through unanalyzed mail in the background, if there is any. Returns at once. */
 export function startAnalysis(): void {
   if (running || store().isPaused()) return
-  const installed = getInstalledModel()
-  const model = installed ? findCatalogModel(installed.id) : undefined
-  if (!model) return
   if (store().pendingIds(PROMPT_VERSION, 1).length === 0) return
+  const model = holdModel()
+  if (!model) return
 
   const controller = new AbortController()
   running = controller
   lastError = null
   timings.length = 0
-  // The built worker sits next to this file's bundle.
-  const engine = new ModelEngine(join(__dirname, 'analysis-worker.js'), modelPath(model))
 
   let lastBroadcast = 0
   const onProgress = (modelMs: number | null): void => {
@@ -81,8 +75,8 @@ export function startAnalysis(): void {
 
   void runAnalysis({
     store: store(),
-    modelId: model.id,
-    ask: (prompt, signal) => engine.ask(prompt, signal),
+    modelId: model.modelId,
+    ask: (prompt, signal) => model.engine.ask(prompt, signal),
     ownerEmail: (accountId) =>
       listAccounts().find((account) => account.id === accountId)?.email ?? null,
     signal: controller.signal,
@@ -95,8 +89,7 @@ export function startAnalysis(): void {
       lastError = err instanceof Error ? err.message : 'Something went wrong.'
     })
     .finally(() => {
-      // The model holds several gigabytes; give them back while there is nothing to do.
-      engine.stop()
+      model.release()
       if (running === controller) running = null
       broadcast()
     })
@@ -138,6 +131,5 @@ export function registerAnalysisIpcHandlers(): void {
     broadcast()
   })
 
-  // Do not leave the model process behind when the app goes.
   app.on('before-quit', () => running?.abort())
 }

@@ -4,6 +4,7 @@ import type { Account, InstalledModel, SyncStatus } from '../../shared/types'
 import { ConnectWizard } from './ConnectWizard'
 import { Dashboard } from './Dashboard'
 import { HistorySetup } from './HistorySetup'
+import { MailScreen } from './mail/MailScreen'
 import { ModelSetup } from './ModelSetup'
 
 interface SetupState {
@@ -61,6 +62,17 @@ export function App() {
 
   void reload()
 
+  /** Which of the two screens of a set-up app is showing. */
+  const [screen, setScreen] = createSignal<'mail' | 'status'>('mail')
+
+  /** Setup is finished: there is a mailbox, a model, and a range for every mailbox. */
+  const ready = (): boolean => {
+    const current = state()
+    return Boolean(
+      current && current.accounts.length > 0 && current.model && !needsRange(current)
+    )
+  }
+
   /** The first mailbox that has no history range chosen yet. */
   const needsRange = (current: SetupState): Account | undefined =>
     current.accounts.find((account) => !current.syncs.some((s) => s.accountId === account.id))
@@ -68,7 +80,26 @@ export function App() {
   // Setup is three steps, each skipped once it is done: a mailbox, a model, a history range.
   return (
     <div class="app">
-      <div class="titlebar" />
+      <div class="titlebar">
+        <Show when={ready()}>
+          <nav class="tabs" aria-label="Screens">
+            <button
+              class="tabs__tab"
+              aria-current={screen() === 'mail' ? 'page' : undefined}
+              onClick={() => setScreen('mail')}
+            >
+              Mail
+            </button>
+            <button
+              class="tabs__tab"
+              aria-current={screen() === 'status' ? 'page' : undefined}
+              onClick={() => setScreen('status')}
+            >
+              Status
+            </button>
+          </nav>
+        </Show>
+      </div>
       <Show when={state()}>
         {(current) => (
           <Switch>
@@ -83,6 +114,7 @@ export function App() {
             </Match>
             <Match when={current().model}>
               {(model) => (
+                <Show when={screen() === 'status'} fallback={<MailScreen />}>
                 <Dashboard
                   accounts={current().accounts}
                   model={model()}
@@ -95,6 +127,7 @@ export function App() {
                   onPauseAnalysis={() => void window.inhouse.pauseAnalysis()}
                   onResumeAnalysis={() => void window.inhouse.resumeAnalysis()}
                 />
+                </Show>
               )}
             </Match>
           </Switch>

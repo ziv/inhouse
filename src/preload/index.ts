@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AnalysisStatus } from '../shared/analysis'
+import type { ChatEvent } from '../shared/mail'
 import { IPC, type DownloadProgress, type InhouseApi, type SyncStatus } from '../shared/types'
 
 const api: InhouseApi = {
@@ -37,6 +38,17 @@ const api: InhouseApi = {
     const handler = (_event: IpcRendererEvent, status: AnalysisStatus): void => listener(status)
     ipcRenderer.on(IPC.analysisProgress, handler)
     return () => ipcRenderer.removeListener(IPC.analysisProgress, handler)
+  },
+
+  listMail: (filter, cursor) => ipcRenderer.invoke(IPC.listMail, filter, cursor),
+  countMail: (filter) => ipcRenderer.invoke(IPC.countMail, filter),
+  getMail: (accountId, id) => ipcRenderer.invoke(IPC.getMail, accountId, id),
+  askMail: (request) => ipcRenderer.invoke(IPC.askMail, request),
+  cancelChat: (id) => ipcRenderer.invoke(IPC.cancelChat, id),
+  onChatEvent: (listener) => {
+    const handler = (_event: IpcRendererEvent, event: ChatEvent): void => listener(event)
+    ipcRenderer.on(IPC.chatEvent, handler)
+    return () => ipcRenderer.removeListener(IPC.chatEvent, handler)
   },
 
   quit: () => ipcRenderer.invoke(IPC.quit)

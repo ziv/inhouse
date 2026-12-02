@@ -1,4 +1,12 @@
 import type { AnalysisStatus, AnalyzedMessage } from './analysis'
+import type {
+  ChatEvent,
+  ChatRequest,
+  MailCursor,
+  MailDetail,
+  MailFilter,
+  MailPage
+} from './mail'
 
 export type ProviderId = 'gmail'
 
@@ -169,6 +177,19 @@ export interface InhouseApi {
   /** Returns a function that stops listening. */
   onAnalysisProgress(listener: (status: AnalysisStatus) => void): () => void
 
+  /** A page of downloaded messages matching the filter, newest first. */
+  listMail(filter: MailFilter, cursor: MailCursor | null): Promise<MailPage>
+  /** How many downloaded messages match the filter. */
+  countMail(filter: MailFilter): Promise<number>
+  /** One whole message for reading, or null if it is no longer stored. */
+  getMail(accountId: string, id: string): Promise<MailDetail | null>
+  /** Asks the model about the mail the filter shows. The answer arrives through `onChatEvent`. */
+  askMail(request: ChatRequest): Promise<number>
+  /** Stops an answer that is being written. */
+  cancelChat(id: number): Promise<void>
+  /** Returns a function that stops listening. */
+  onChatEvent(listener: (event: ChatEvent) => void): () => void
+
   quit(): Promise<void>
 }
 
@@ -192,5 +213,11 @@ export const IPC = {
   pauseAnalysis: 'analysis:pause',
   resumeAnalysis: 'analysis:resume',
   analysisProgress: 'analysis:progress',
+  listMail: 'mail:list',
+  countMail: 'mail:count',
+  getMail: 'mail:get',
+  askMail: 'chat:ask',
+  cancelChat: 'chat:cancel',
+  chatEvent: 'chat:event',
   quit: 'app:quit'
 } as const

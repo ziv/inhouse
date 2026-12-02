@@ -1,9 +1,11 @@
 import type {
+  ChatHistoryItem,
   ChatModelResponse,
   ChatWrapper,
   LlamaContextSequence,
   LlamaGrammar
 } from 'node-llama-cpp'
+import type { ChatPrompt } from './chat'
 import { ANSWER_GRAMMAR, MAX_ANSWER_TOKENS } from './format'
 import type { Prompt } from './prompt'
 import type { EngineReply, EngineRequest } from './protocol'
@@ -12,13 +14,24 @@ import type { EngineReply, EngineRequest } from './protocol'
 // The model works here so that a crash in native code, or running out of
 // memory, takes down this process and not the app.
 
-/** Room for the instructions, the message and the answer. */
-const CONTEXT_TOKENS = 4096
+/** Room for the instructions, what is being read and the answer. */
+const CONTEXT_TOKENS = 8192
 /** The message text is cut to this. Reading is what takes the model most of its time. */
 const MAX_BODY_TOKENS = 600
 
+// A question about the mail: how much of the mail the model gets to read.
+// Every 250 tokens or so is a second of waiting before the answer starts.
+const CHAT_ROWS_TOKENS = 3000
+const CHAT_OPEN_TOKENS = 1200
+const CHAT_ANSWER_TOKENS = 700
+
 interface Runtime {
   ask: (prompt: Prompt, signal: AbortSignal) => Promise<string>
+  chat: (
+    chat: ChatPrompt,
+    signal: AbortSignal,
+    on: { scope: (included: number) => void; text: (text: string) => void }
+  ) => Promise<string>
 }
 
 const port = process.parentPort
@@ -46,7 +59,7 @@ port.on('message', ({ data }: { data: EngineRequest }) => {
     return
   }
 
-  const { id, prompt } = data
+  const { id } = data
   const controller = new AbortController()
   cancels.set(id, controller)
   queue = queue.then(async () => {
@@ -54,7 +67,13 @@ port.on('message', ({ data }: { data: EngineRequest }) => {
       if (!runtime) throw new Error('The model is not loaded.')
       controller.signal.throwIfAborted()
       const started = Date.now()
-      const text = await runtime.ask(prompt, controller.signal)
+      const text =
+        data.type === 'ask'
+          ? await runtime.ask(data.prompt, controller.signal)
+          : await runtime.chat(data.chat, controller.signal, {
+              scope: (included) => send({ type: 'chat-scope', id, included }),
+              text: (chunk) => send({ type: 'chunk', id, text: chunk })
+            })
       send({ type: 'answer', id, text, ms: Date.now() - started })
     } catch (err) {
       send({ type: 'failed', id, error: describe(err) })
@@ -92,10 +111,10 @@ async function load(modelPath: string): Promise<Runtime> {
     chatWrapper = new Gemma4ChatWrapper({ reasoning: false })
   }
 
-  const fitBody = (body: string): string => {
-    const tokens = model.tokenize(body)
-    if (tokens.length <= MAX_BODY_TOKENS) return body
-    return `${model.detokenize(tokens.slice(0, MAX_BODY_TOKENS))} […]`
+  const fit = (text: string, maxTokens: number): string => {
+    const tokens = model.tokenize(text)
+    if (tokens.length <= maxTokens) return text
+    return `${model.detokenize(tokens.slice(0, maxTokens))} […]`
   }
 
   return {
@@ -109,9 +128,58 @@ async function load(modelPath: string): Promise<Runtime> {
       })
       try {
         const { response } = await session.promptWithMeta(
-          `${prompt.head}\n\n${fitBody(prompt.body)}`,
+          `${prompt.head}\n\n${fit(prompt.body, MAX_BODY_TOKENS)}`,
           { grammar, maxTokens: MAX_ANSWER_TOKENS, temperature: 0, signal }
         )
+        return answerText(response)
+      } finally {
+        session.dispose()
+      }
+    },
+
+    async chat(chat, signal, on) {
+      // As many of the newest messages as the reading budget allows.
+      const rows: string[] = []
+      let used = 0
+      for (const row of chat.rows) {
+        const cost = model.tokenize(row).length + 1
+        if (used + cost > CHAT_ROWS_TOKENS) break
+        rows.push(row)
+        used += cost
+      }
+      on.scope(rows.length)
+
+      const shown =
+        rows.length === chat.matching
+          ? `All ${chat.matching} messages on the screen:`
+          : `${chat.matching} messages are on the screen. These are the newest ${rows.length}:`
+      const parts = [chat.facts, rows.length > 0 ? `${shown}\n${rows.join('\n')}` : 'No messages are on the screen.']
+      if (chat.open) parts.push(fit(chat.open, CHAT_OPEN_TOKENS))
+      parts.push(`Question: ${chat.question}`)
+
+      const session = new LlamaChatSession({
+        contextSequence: sequence,
+        autoDisposeSequence: false,
+        chatWrapper,
+        systemPrompt: chat.system
+      })
+      try {
+        // Earlier turns go in as plain conversation; the mail is only attached to the new question.
+        session.setChatHistory([
+          ...session.getChatHistory(),
+          ...chat.history.map(
+            (turn): ChatHistoryItem =>
+              turn.role === 'user'
+                ? { type: 'user', text: turn.text }
+                : { type: 'model', response: [turn.text] }
+          )
+        ])
+        const { response } = await session.promptWithMeta(parts.join('\n\n'), {
+          maxTokens: CHAT_ANSWER_TOKENS,
+          temperature: 0.2,
+          signal,
+          onTextChunk: on.text
+        })
         return answerText(response)
       } finally {
         session.dispose()

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, shell } from 'electron'
 import { registerIpcHandlers } from './ipc'
+import { registerBrowseIpcHandlers } from './mail/browse-ipc'
 import { registerMailIpcHandlers, resumeInterruptedSyncs } from './mail/ipc'
 import { registerAnalysisIpcHandlers, startAnalysis } from './analysis/ipc'
 import { registerModelIpcHandlers } from './models/ipc'
@@ -28,10 +29,15 @@ function createWindow(): void {
 
   // The window only ever shows the app itself. Links open in the system browser.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (event) => event.preventDefault())
+  // A message being read is shown in a frame; it must never load a page into it.
+  window.webContents.on('will-frame-navigate', (event) => {
+    // Filling the frame with the message itself is the one navigation allowed.
+    if (!event.url.startsWith('about:')) event.preventDefault()
+  })
 
   if (DEV_SERVER_URL) {
     void window.loadURL(DEV_SERVER_URL)
@@ -55,6 +61,7 @@ if (!app.requestSingleInstanceLock()) {
     registerModelIpcHandlers()
     registerMailIpcHandlers()
     registerAnalysisIpcHandlers()
+    registerBrowseIpcHandlers()
     createWindow()
     resumeInterruptedSyncs()
     startAnalysis()

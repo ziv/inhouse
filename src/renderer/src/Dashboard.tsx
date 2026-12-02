@@ -15,7 +15,8 @@ import {
   formatDay,
   formatMoney,
   formatTimeLeft,
-  RANGE_SUMMARIES
+  RANGE_SUMMARIES,
+  senderName
 } from './format'
 import { ChipIcon, InboxIcon, ListIcon, MailIcon } from './icons'
 
@@ -149,13 +150,6 @@ function Result(props: { message: AnalyzedMessage }) {
       </p>
     </li>
   )
-}
-
-/** The name part of a From header, or the address when there is no name. */
-function senderName(from: string | null): string {
-  if (!from) return 'unknown sender'
-  const name = from.replace(/<[^>]*>/, '').replace(/"/g, '').trim()
-  return name || from.replace(/[<>]/g, '').trim()
 }
 
 interface SyncView {

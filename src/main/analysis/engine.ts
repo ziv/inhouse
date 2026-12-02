@@ -1,4 +1,5 @@
 import { utilityProcess, type UtilityProcess } from 'electron'
+import type { ChatPrompt } from './chat'
 import type { Prompt } from './prompt'
 import type { EngineReply, EngineRequest } from './protocol'
 import { ModelCrashedError, ModelUnavailableError } from './queue'
@@ -6,6 +7,14 @@ import { ModelCrashedError, ModelUnavailableError } from './queue'
 interface Waiting {
   resolve: (reply: { text: string; ms: number }) => void
   reject: (err: Error) => void
+  /** Present for a chat question, whose answer arrives in pieces. */
+  stream?: ChatListener
+}
+
+export interface ChatListener {
+  /** How many of the offered messages the model is reading. */
+  scope: (included: number) => void
+  text: (text: string) => void
 }
 
 /**
@@ -26,7 +35,25 @@ export class ModelEngine {
     this.modelPath = modelPath
   }
 
-  async ask(prompt: Prompt, signal: AbortSignal): Promise<{ text: string; ms: number }> {
+  /** Asks the fixed questions about one message. */
+  ask(prompt: Prompt, signal: AbortSignal): Promise<{ text: string; ms: number }> {
+    return this.request((id) => ({ type: 'ask', id, prompt }), signal)
+  }
+
+  /** Asks a free question about the mail; the answer is also delivered piece by piece. */
+  chat(
+    chat: ChatPrompt,
+    signal: AbortSignal,
+    listener: ChatListener
+  ): Promise<{ text: string; ms: number }> {
+    return this.request((id) => ({ type: 'chat', id, chat }), signal, listener)
+  }
+
+  private async request(
+    build: (id: number) => EngineRequest,
+    signal: AbortSignal,
+    stream?: ChatListener
+  ): Promise<{ text: string; ms: number }> {
     signal.throwIfAborted()
     await this.start()
     signal.throwIfAborted()
@@ -44,9 +71,10 @@ export class ModelEngine {
       const done = (): void => signal.removeEventListener('abort', onAbort)
       this.waiting.set(id, {
         resolve: (reply) => (done(), resolve(reply)),
-        reject: (err) => (done(), reject(err))
+        reject: (err) => (done(), reject(err)),
+        stream
       })
-      child.postMessage({ type: 'ask', id, prompt } satisfies EngineRequest)
+      child.postMessage(build(id))
     })
   }
 
@@ -95,6 +123,8 @@ export class ModelEngine {
   private settle(reply: Extract<EngineReply, { id: number }>): void {
     const waiting = this.waiting.get(reply.id)
     if (!waiting) return
+    if (reply.type === 'chat-scope') return waiting.stream?.scope(reply.included)
+    if (reply.type === 'chunk') return waiting.stream?.text(reply.text)
     this.waiting.delete(reply.id)
     if (reply.type === 'answer') waiting.resolve({ text: reply.text, ms: reply.ms })
     else waiting.reject(new Error(reply.error))

@@ -1,4 +1,5 @@
-import type { MailAction, MailCategory } from '../../shared/analysis'
+import type { MailAction, MailCategory, MailImportance } from '../../shared/analysis'
+import type { MailLabel } from '../../shared/mail'
 import type { SyncRange } from '../../shared/types'
 
 /** File and disk sizes, in decimal units like the operating system shows them. */
@@ -81,4 +82,62 @@ export function formatDay(day: string): string {
   return Number.isNaN(date.getTime())
     ? day
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+export const IMPORTANCE_LABELS: Record<MailImportance, string> = {
+  high: 'Important',
+  normal: 'Normal',
+  low: 'Low'
+}
+
+/** Gmail's own marks, as offered for filtering. */
+export const LABEL_LABELS: Record<MailLabel, string> = {
+  inbox: 'Inbox',
+  sent: 'Sent',
+  unread: 'Unread',
+  starred: 'Starred',
+  important: 'Marked important by Gmail',
+  primary: 'Primary tab',
+  promotions: 'Promotions tab',
+  social: 'Social tab',
+  updates: 'Updates tab',
+  forums: 'Forums tab'
+}
+
+/** The name part of a From header, or the address when there is no name. */
+export function senderName(from: string | null): string {
+  if (!from) return 'Unknown sender'
+  const name = from
+    .replace(/<[^>]*>/, '')
+    .trim()
+    .replace(/^"(.*)"$/, '$1')
+    .replace(/\\"/g, '"')
+  return name || from.replace(/[<>]/g, '').trim()
+}
+
+/** A short date for a list: the time today, the day this year, otherwise the full date. */
+export function formatListDate(epochMs: number | null, now = new Date()): string {
+  if (epochMs === null) return ''
+  const date = new Date(epochMs)
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  }
+  const sameYear = date.getFullYear() === now.getFullYear()
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' })
+  })
+}
+
+export function formatFullDate(epochMs: number | null): string {
+  if (epochMs === null) return ''
+  return new Date(epochMs).toLocaleString('en-US', {
+    weekday: 'short',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  })
 }
