@@ -1,4 +1,5 @@
 import { createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
+import type { AnalysisStatus, AnalyzedMessage } from '../../shared/analysis'
 import type { Account, InstalledModel, SyncStatus } from '../../shared/types'
 import { ConnectWizard } from './ConnectWizard'
 import { Dashboard } from './Dashboard'
@@ -9,6 +10,9 @@ interface SetupState {
   accounts: Account[]
   model: InstalledModel | null
   syncs: SyncStatus[]
+  analysis: AnalysisStatus
+  /** The latest answers from the model, newest first. */
+  recent: AnalyzedMessage[]
 }
 
 export function App() {
@@ -16,12 +20,14 @@ export function App() {
   const [state, setState] = createSignal<SetupState | null>(null)
 
   async function reload(): Promise<void> {
-    const [accounts, model, syncs] = await Promise.all([
+    const [accounts, model, syncs, analysis, recent] = await Promise.all([
       window.inhouse.listAccounts(),
       window.inhouse.getInstalledModel(),
-      window.inhouse.getSyncStatuses()
+      window.inhouse.getSyncStatuses(),
+      window.inhouse.getAnalysisStatus(),
+      window.inhouse.getRecentAnalyses()
     ])
-    setState({ accounts, model, syncs })
+    setState({ accounts, model, syncs, analysis, recent })
   }
 
   async function disconnect(account: Account): Promise<void> {
@@ -43,6 +49,15 @@ export function App() {
     )
   })
   onCleanup(stopListening)
+
+  // Each step of the analysis brings new answers, so fetch the latest ones with it.
+  const stopFollowing = window.inhouse.onAnalysisProgress((analysis) => {
+    setState((current) => (current ? { ...current, analysis } : current))
+    void window.inhouse.getRecentAnalyses().then((recent) => {
+      setState((current) => (current ? { ...current, recent } : current))
+    })
+  })
+  onCleanup(stopFollowing)
 
   void reload()
 
@@ -72,9 +87,13 @@ export function App() {
                   accounts={current().accounts}
                   model={model()}
                   syncs={current().syncs}
+                  analysis={current().analysis}
+                  recent={current().recent}
                   onDisconnect={disconnect}
                   onPause={(accountId) => void window.inhouse.pauseSync(accountId)}
                   onResume={(accountId) => void window.inhouse.resumeSync(accountId)}
+                  onPauseAnalysis={() => void window.inhouse.pauseAnalysis()}
+                  onResumeAnalysis={() => void window.inhouse.resumeAnalysis()}
                 />
               )}
             </Match>

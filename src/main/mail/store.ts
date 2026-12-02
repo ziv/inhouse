@@ -178,6 +178,7 @@ export class MailStore {
   deleteAccount(accountId: string): void {
     transaction(this.db, () => {
       this.db.prepare('DELETE FROM messages WHERE account_id = ?').run(accountId)
+      this.db.prepare('DELETE FROM analysis WHERE account_id = ?').run(accountId)
       this.db.prepare('DELETE FROM sync_state WHERE account_id = ?').run(accountId)
     })
   }

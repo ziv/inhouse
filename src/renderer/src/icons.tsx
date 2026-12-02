@@ -55,3 +55,14 @@ export function InboxIcon() {
     </svg>
   )
 }
+
+export function ListIcon() {
+  return (
+    <svg {...base}>
+      <path d="m4 6.5 1.5 1.5L8 5.5" />
+      <path d="m4 12.5 1.5 1.5L8 11.5" />
+      <path d="m4 18.5 1.5 1.5L8 17.5" />
+      <path d="M12 7h8M12 13h8M12 19h8" />
+    </svg>
+  )
+}

@@ -1,5 +1,10 @@
 import { createSignal, For, Show } from 'solid-js'
-import { SYNC_RANGES, type Account, type SyncRange } from '../../shared/types'
+import {
+  DOWNLOAD_RATE_PER_MINUTE,
+  SYNC_RANGES,
+  type Account,
+  type SyncRange
+} from '../../shared/types'
 import { RANGE_LABELS } from './format'
 import { Steps } from './Steps'
 
@@ -50,9 +55,10 @@ export function HistorySetup(props: { account: Account; onStarted: () => void })
         </div>
 
         <p class="hint">
-          Downloading takes time: from under a minute for a day of mail to an hour or more for
-          everything, depending on how much mail you have. It runs in the background, and if you
-          quit it carries on next time from where it stopped.
+          Gmail limits downloads to about {DOWNLOAD_RATE_PER_MINUTE} messages a minute, so this
+          takes time: minutes for a week of mail, hours for a year, and possibly a day or more
+          for everything. It runs in the background, and if you quit it carries on next time from
+          where it stopped.
         </p>
         <Show when={error()}>
           <p class="hint hint--danger" role="alert">

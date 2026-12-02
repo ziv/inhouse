@@ -6,6 +6,7 @@ import {
   type InstalledModel,
   type ModelRecommendations
 } from '../../shared/types'
+import { startAnalysis } from '../analysis/ipc'
 import { CATALOG, downloadUrl, findCatalogModel, sourceUrl } from './catalog'
 import { DownloadError, downloadFile } from './download'
 import { detectHardware } from './hardware'
@@ -76,7 +77,10 @@ export function registerModelIpcHandlers(): void {
           event.sender.send(IPC.modelDownloadProgress, progress)
         }
       })
-      return { ok: true, model: setActiveModel(model) }
+      const installed = setActiveModel(model)
+      // Mail may already be waiting for a model.
+      startAnalysis()
+      return { ok: true, model: installed }
     } catch (err) {
       if (err instanceof DownloadError) {
         return { ok: false, code: err.code, message: err.message }

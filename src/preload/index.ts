@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { AnalysisStatus } from '../shared/analysis'
 import { IPC, type DownloadProgress, type InhouseApi, type SyncStatus } from '../shared/types'
 
 const api: InhouseApi = {
@@ -26,6 +27,16 @@ const api: InhouseApi = {
     const handler = (_event: IpcRendererEvent, status: SyncStatus): void => listener(status)
     ipcRenderer.on(IPC.syncProgress, handler)
     return () => ipcRenderer.removeListener(IPC.syncProgress, handler)
+  },
+
+  getAnalysisStatus: () => ipcRenderer.invoke(IPC.getAnalysisStatus),
+  getRecentAnalyses: () => ipcRenderer.invoke(IPC.getRecentAnalyses),
+  pauseAnalysis: () => ipcRenderer.invoke(IPC.pauseAnalysis),
+  resumeAnalysis: () => ipcRenderer.invoke(IPC.resumeAnalysis),
+  onAnalysisProgress: (listener) => {
+    const handler = (_event: IpcRendererEvent, status: AnalysisStatus): void => listener(status)
+    ipcRenderer.on(IPC.analysisProgress, handler)
+    return () => ipcRenderer.removeListener(IPC.analysisProgress, handler)
   },
 
   quit: () => ipcRenderer.invoke(IPC.quit)

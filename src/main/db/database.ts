@@ -58,6 +58,43 @@ const MIGRATIONS: readonly string[] = [
     started_at    INTEGER NOT NULL,
     finished_at   INTEGER
   );
+  `,
+  `
+  -- What the local model said about a message. One row per message; redone
+  -- when the questions change (a newer prompt_version).
+  CREATE TABLE analysis (
+    account_id     TEXT NOT NULL,
+    message_id     TEXT NOT NULL,
+    prompt_version INTEGER NOT NULL,
+    model_id       TEXT,               -- NULL when no model was asked
+    analyzed_at    INTEGER NOT NULL,   -- epoch ms
+    duration_ms    INTEGER,
+    status         TEXT NOT NULL,      -- done | skipped | failed
+    note           TEXT,               -- why it was skipped or failed
+
+    -- The answer; NULL unless status is 'done'.
+    summary        TEXT,
+    category       TEXT,
+    action         TEXT,
+    deadline       TEXT,               -- YYYY-MM-DD
+    importance     TEXT,
+    amount         REAL,
+    currency       TEXT,
+
+    PRIMARY KEY (account_id, message_id)
+  );
+
+  -- Lets progress and the per-category counts be read without touching the rows.
+  CREATE INDEX analysis_tally ON analysis (prompt_version, status, category);
+  CREATE INDEX analysis_recent ON analysis (analyzed_at) WHERE status = 'done';
+
+  -- Analysis works through mail newest first, across mailboxes.
+  CREATE INDEX messages_by_received ON messages (internal_date);
+
+  CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
   `
 ]
 

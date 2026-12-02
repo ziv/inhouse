@@ -25,7 +25,17 @@ function productionCsp(): Plugin {
 }
 
 export default defineConfig({
-  main: {},
+  main: {
+    build: {
+      rollupOptions: {
+        // The model runs in a process of its own, which needs its own entry file.
+        input: {
+          index: 'src/main/index.ts',
+          'analysis-worker': 'src/main/analysis/worker.ts'
+        }
+      }
+    }
+  },
   preload: {},
   renderer: {
     plugins: [solid(), productionCsp()]

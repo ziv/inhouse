@@ -1,3 +1,5 @@
+import type { AnalysisStatus, AnalyzedMessage } from './analysis'
+
 export type ProviderId = 'gmail'
 
 /** A connected mailbox as the renderer sees it. Credentials never leave the main process. */
@@ -100,6 +102,13 @@ export type SyncRange = 'day' | 'week' | 'month' | 'year' | 'decade' | 'all'
 
 export const SYNC_RANGES: readonly SyncRange[] = ['day', 'week', 'month', 'year', 'decade', 'all']
 
+/**
+ * How many messages a minute one mailbox can be downloaded at. Gmail allows
+ * each user 6,000 quota units a minute and a full message costs 60, which is
+ * 100 a minute; this stays a little under that.
+ */
+export const DOWNLOAD_RATE_PER_MINUTE = 90
+
 /** Where the download of one mailbox stands. */
 export interface SyncStatus {
   accountId: string
@@ -150,6 +159,16 @@ export interface InhouseApi {
   /** Returns a function that stops listening. */
   onSyncProgress(listener: (status: SyncStatus) => void): () => void
 
+  /** How far the local model has got through the downloaded mail. */
+  getAnalysisStatus(): Promise<AnalysisStatus>
+  /** The messages analyzed most recently, newest first. */
+  getRecentAnalyses(): Promise<AnalyzedMessage[]>
+  pauseAnalysis(): Promise<void>
+  /** Continues a paused or failed analysis. */
+  resumeAnalysis(): Promise<void>
+  /** Returns a function that stops listening. */
+  onAnalysisProgress(listener: (status: AnalysisStatus) => void): () => void
+
   quit(): Promise<void>
 }
 
@@ -168,5 +187,10 @@ export const IPC = {
   pauseSync: 'sync:pause',
   resumeSync: 'sync:resume',
   syncProgress: 'sync:progress',
+  getAnalysisStatus: 'analysis:status',
+  getRecentAnalyses: 'analysis:recent',
+  pauseAnalysis: 'analysis:pause',
+  resumeAnalysis: 'analysis:resume',
+  analysisProgress: 'analysis:progress',
   quit: 'app:quit'
 } as const

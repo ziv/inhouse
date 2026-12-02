@@ -4,8 +4,11 @@ import type { MailStore } from './store'
 
 // Imports nothing from Electron, so it can be exercised with plain Node.
 
-/** How many messages are downloaded at the same time. */
-const DEFAULT_CONCURRENCY = 6
+/**
+ * How many messages are downloaded at the same time. Gmail's quota allows
+ * under two a second, so more than a few in flight gains nothing.
+ */
+const DEFAULT_CONCURRENCY = 3
 const BATCH_SIZE = 200
 
 export interface SyncOptions {

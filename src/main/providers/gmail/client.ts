@@ -1,10 +1,36 @@
+import { DOWNLOAD_RATE_PER_MINUTE } from '../../../shared/types'
 import type { GmailMessage } from '../../mail/parse'
 
 // Imports nothing from Electron, so it can be exercised with plain Node
 // against a stand-in server.
 
 const DEFAULT_BASE_URL = 'https://gmail.googleapis.com/gmail/v1'
-const MAX_ATTEMPTS = 7
+
+/**
+ * What each call costs against Gmail's quota, in quota units. Google allows
+ * 6,000 units per user per minute. Values are from the quota reference
+ * (developers.google.com/workspace/gmail/api/reference/quota), read 2026-12-02.
+ */
+const COST = {
+  listMessages: 5,
+  /** With `format=full`. The lighter formats cost 20 but carry no body. */
+  getMessage: 60,
+  getAttachment: 20
+} as const
+
+/** Spend a little under the limit so listing and retries have room. */
+const DEFAULT_UNITS_PER_MINUTE = DOWNLOAD_RATE_PER_MINUTE * COST.getMessage
+
+/** Units that may be spent at once after an idle stretch; a handful of messages. */
+const BURST_UNITS = 5 * COST.getMessage
+
+/** Retries for failures that are not about rate: dropped connections and server errors. */
+const MAX_TRANSIENT_ATTEMPTS = 6
+/**
+ * The quota is counted per minute, so a rate limit clears by itself. Keep
+ * waiting for about ten minutes before treating it as a real failure.
+ */
+const MAX_RATE_LIMIT_WAITS = 12
 const MAX_BACKOFF_MS = 60_000
 
 export class GmailApiError extends Error {
@@ -37,6 +63,8 @@ export interface GmailClientOptions {
   getAccessToken: (forceRefresh: boolean) => Promise<string>
   signal: AbortSignal
   baseUrl?: string
+  /** Quota units to spend per minute. Infinity turns pacing off. */
+  unitsPerMinute?: number
   /** Replaceable so tests do not have to wait out real backoff delays. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
@@ -45,14 +73,19 @@ export function createGmailClient(options: GmailClientOptions): GmailClient {
   const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL
   const sleep = options.sleep ?? abortableSleep
   const { signal } = options
+  const budget = createBudget(options.unitsPerMinute ?? DEFAULT_UNITS_PER_MINUTE, sleep)
 
   // When Google asks one request to slow down, every request waits, since the
   // limit is on the account and not on the individual call.
   let pausedUntil = 0
 
-  async function request<T>(path: string): Promise<T> {
+  async function request<T>(path: string, cost: number): Promise<T> {
     let refreshed = false
-    for (let attempt = 1; ; attempt++) {
+    let transientFailures = 0
+    let rateLimitWaits = 0
+
+    for (;;) {
+      await budget.spend(cost, signal)
       const wait = pausedUntil - Date.now()
       if (wait > 0) await sleep(wait, signal)
       signal.throwIfAborted()
@@ -66,8 +99,9 @@ export function createGmailClient(options: GmailClientOptions): GmailClient {
         })
       } catch (err) {
         // A failure to get a token is final; a failure to connect is worth retrying.
-        if (signal.aborted || !(err instanceof TypeError) || attempt >= MAX_ATTEMPTS) throw err
-        await sleep(backoff(attempt), signal)
+        const retryable = !signal.aborted && err instanceof TypeError
+        if (!retryable || ++transientFailures >= MAX_TRANSIENT_ATTEMPTS) throw err
+        await sleep(backoff(transientFailures, 1000), signal)
         continue
       }
 
@@ -83,10 +117,17 @@ export function createGmailClient(options: GmailClientOptions): GmailClient {
 
       const rateLimited =
         response.status === 429 || (response.status === 403 && isRateLimitReason(reason))
-      if ((rateLimited || response.status >= 500) && attempt < MAX_ATTEMPTS) {
+      if (rateLimited && ++rateLimitWaits <= MAX_RATE_LIMIT_WAITS) {
+        // Google does not say how long to wait, so start at a few seconds and
+        // work up to a full minute, which is the length of the quota window.
         const retryAfter = Number(response.headers.get('retry-after'))
-        const delay = retryAfter > 0 ? retryAfter * 1000 : backoff(attempt)
+        const delay = retryAfter > 0 ? retryAfter * 1000 : backoff(rateLimitWaits, 5000)
         pausedUntil = Math.max(pausedUntil, Date.now() + delay)
+        budget.empty()
+        continue
+      }
+      if (response.status >= 500 && ++transientFailures < MAX_TRANSIENT_ATTEMPTS) {
+        pausedUntil = Math.max(pausedUntil, Date.now() + backoff(transientFailures, 1000))
         continue
       }
 
@@ -102,19 +143,70 @@ export function createGmailClient(options: GmailClientOptions): GmailClient {
       const page = await request<{
         messages?: { id: string; threadId: string }[]
         nextPageToken?: string
-      }>(`/users/me/messages?${params}`)
+      }>(`/users/me/messages?${params}`, COST.listMessages)
       return { messages: page.messages ?? [], nextPageToken: page.nextPageToken ?? null }
     },
 
     getMessage(id) {
-      return request<GmailMessage>(`/users/me/messages/${encodeURIComponent(id)}?format=full`)
+      return request<GmailMessage>(
+        `/users/me/messages/${encodeURIComponent(id)}?format=full`,
+        COST.getMessage
+      )
     },
 
     async getAttachmentData(messageId, attachmentId) {
       const body = await request<{ data?: string }>(
-        `/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`
+        `/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`,
+        COST.getAttachment
       )
       return body.data ?? ''
+    }
+  }
+}
+
+/**
+ * A token bucket over quota units: it refills steadily and each request waits
+ * its turn until enough has accumulated. Requests are served in order.
+ */
+function createBudget(
+  unitsPerMinute: number,
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>
+): { spend: (units: number, signal: AbortSignal) => Promise<void>; empty: () => void } {
+  if (!Number.isFinite(unitsPerMinute)) {
+    return { spend: async () => {}, empty: () => {} }
+  }
+  const unitsPerMs = unitsPerMinute / 60_000
+  const capacity = Math.max(BURST_UNITS, COST.getMessage)
+  let available = capacity
+  let updatedAt = Date.now()
+  let queue: Promise<void> = Promise.resolve()
+
+  const refill = (): void => {
+    const now = Date.now()
+    available = Math.min(capacity, available + (now - updatedAt) * unitsPerMs)
+    updatedAt = now
+  }
+
+  return {
+    spend(units, signal) {
+      const turn = queue.then(async () => {
+        for (;;) {
+          refill()
+          if (available >= units) {
+            available -= units
+            return
+          }
+          await sleep(Math.ceil((units - available) / unitsPerMs), signal)
+        }
+      })
+      // One caller being cancelled must not block the ones queued behind it.
+      queue = turn.catch(() => {})
+      return turn
+    },
+    /** Called when Google says the quota is used up, whatever our own count says. */
+    empty() {
+      refill()
+      available = 0
     }
   }
 }
@@ -123,7 +215,8 @@ function isRateLimitReason(reason: string | null): boolean {
   return (
     reason === 'rateLimitExceeded' ||
     reason === 'userRateLimitExceeded' ||
-    reason === 'RATE_LIMIT_EXCEEDED'
+    reason === 'RATE_LIMIT_EXCEEDED' ||
+    reason === 'RESOURCE_EXHAUSTED'
   )
 }
 
@@ -143,9 +236,9 @@ async function readError(response: Response): Promise<{ reason: string | null; m
   return { reason, message }
 }
 
-/** Exponential backoff with jitter: about 1s, 2s, 4s… capped at a minute. */
-function backoff(attempt: number): number {
-  const base = Math.min(1000 * 2 ** (attempt - 1), MAX_BACKOFF_MS)
+/** Exponential backoff with jitter, starting near `firstMs` and capped at a minute. */
+function backoff(attempt: number, firstMs: number): number {
+  const base = Math.min(firstMs * 2 ** (attempt - 1), MAX_BACKOFF_MS)
   return base / 2 + Math.random() * (base / 2)
 }
 

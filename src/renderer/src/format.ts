@@ -1,3 +1,4 @@
+import type { MailAction, MailCategory } from '../../shared/analysis'
 import type { SyncRange } from '../../shared/types'
 
 /** File and disk sizes, in decimal units like the operating system shows them. */
@@ -43,4 +44,41 @@ export const RANGE_SUMMARIES: Record<SyncRange, string> = {
   year: 'From the last year',
   decade: 'From the last 10 years',
   all: 'All mail'
+}
+
+export const CATEGORY_LABELS: Record<MailCategory, string> = {
+  personal: 'Personal',
+  work: 'Work',
+  transaction: 'Receipt',
+  bill: 'Bill',
+  account: 'Account',
+  newsletter: 'Newsletter',
+  promotion: 'Promotion',
+  social: 'Social',
+  other: 'Other'
+}
+
+/** What a message asks of its reader. Nothing is shown when it asks for nothing. */
+export const ACTION_LABELS: Record<MailAction, string | null> = {
+  reply: 'Reply',
+  do: 'To do',
+  read: 'Read',
+  none: null
+}
+
+export function formatMoney(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount)
+  } catch {
+    // Not a currency code the system knows.
+    return `${amount} ${currency}`
+  }
+}
+
+/** A calendar date stored as YYYY-MM-DD. */
+export function formatDay(day: string): string {
+  const date = new Date(`${day}T00:00:00`)
+  return Number.isNaN(date.getTime())
+    ? day
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }

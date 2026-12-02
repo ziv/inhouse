@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { app, BrowserWindow, shell } from 'electron'
 import { registerIpcHandlers } from './ipc'
 import { registerMailIpcHandlers, resumeInterruptedSyncs } from './mail/ipc'
+import { registerAnalysisIpcHandlers, startAnalysis } from './analysis/ipc'
 import { registerModelIpcHandlers } from './models/ipc'
 
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL
@@ -53,8 +54,10 @@ if (!app.requestSingleInstanceLock()) {
     registerIpcHandlers()
     registerModelIpcHandlers()
     registerMailIpcHandlers()
+    registerAnalysisIpcHandlers()
     createWindow()
     resumeInterruptedSyncs()
+    startAnalysis()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

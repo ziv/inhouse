@@ -1,8 +1,8 @@
-import { join } from 'node:path'
-import { app, BrowserWindow, ipcMain, powerSaveBlocker } from 'electron'
+import { BrowserWindow, ipcMain, powerSaveBlocker } from 'electron'
 import { IPC, SYNC_RANGES, type SyncRange, type SyncStatus } from '../../shared/types'
 import { listAccounts } from '../accounts/store'
-import { openDatabase } from '../db/database'
+import { mailArrived } from '../analysis/ipc'
+import { appDatabase } from '../db/app'
 import { createGmailClient } from '../providers/gmail/client'
 import { SignInRequiredError } from '../providers/gmail/oauth'
 import { accessTokenProvider } from '../providers/gmail/tokens'
@@ -16,7 +16,7 @@ const PROGRESS_INTERVAL_MS = 250
 let mailStore: MailStore | null = null
 
 function store(): MailStore {
-  mailStore ??= new MailStore(openDatabase(join(app.getPath('userData'), 'mail.sqlite')))
+  mailStore ??= new MailStore(appDatabase())
   return mailStore
 }
 
@@ -61,6 +61,7 @@ function launch(accountId: string): void {
     if (now - lastBroadcast < PROGRESS_INTERVAL_MS) return
     lastBroadcast = now
     broadcast(accountId)
+    mailArrived()
   }
 
   // A long download should not be cut short by the computer going to sleep.
@@ -88,6 +89,7 @@ function launch(accountId: string): void {
       // A restart may already have registered a newer run under this account.
       if (running.get(accountId) === controller) running.delete(accountId)
       broadcast(accountId)
+      mailArrived(true)
     })
 
   broadcast(accountId)
