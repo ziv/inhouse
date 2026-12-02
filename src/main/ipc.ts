@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { IPC, type Account, type ConnectResult } from '../shared/types'
 import { getCredentials, listAccounts, removeAccount, saveAccount } from './accounts/store'
 import { getGoogleOAuthConfig } from './config'
@@ -61,5 +61,9 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.cancelConnect, (): void => {
     pendingConnect?.abort()
+  })
+
+  ipcMain.handle(IPC.quit, (): void => {
+    app.quit()
   })
 }

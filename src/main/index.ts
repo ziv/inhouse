@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, shell } from 'electron'
 import { registerIpcHandlers } from './ipc'
+import { registerModelIpcHandlers } from './models/ipc'
 
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL
 
@@ -49,6 +50,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     registerIpcHandlers()
+    registerModelIpcHandlers()
     createWindow()
 
     app.on('activate', () => {

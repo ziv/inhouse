@@ -1,6 +1,7 @@
-import { createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createSignal, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import type { Account, ConnectErrorCode } from '../../shared/types'
 import { AlertIcon, CheckIcon, MailIcon } from './icons'
+import { Steps } from './Steps'
 
 type Step =
   | { name: 'choose' }
@@ -8,21 +9,10 @@ type Step =
   | { name: 'done'; account: Account }
   | { name: 'error'; code: ConnectErrorCode; message: string }
 
-const STEP_LABELS = ['Provider', 'Sign in', 'Done']
-
-export function ConnectWizard(props: {
-  /** True when no mailbox is connected yet, which changes the wording. */
-  isFirst: boolean
-  onFinished: () => void
-  /** Present only when there is something to go back to. */
-  onClose?: () => void
-}) {
+/** First setup step: connect a mailbox. */
+export function ConnectWizard(props: { onFinished: () => void }) {
   const [step, setStep] = createSignal<Step>({ name: 'choose' })
 
-  const stepIndex = () => {
-    const name = step().name
-    return name === 'choose' ? 0 : name === 'done' ? 2 : 1
-  }
   const connected = () => {
     const current = step()
     return current.name === 'done' ? current.account : undefined
@@ -52,26 +42,11 @@ export function ConnectWizard(props: {
   return (
     <main class="wizard">
       <section class="card">
-        <ol class="steps" aria-label="Progress">
-          <For each={STEP_LABELS}>
-            {(label, index) => (
-              <li
-                class="steps__item"
-                data-state={
-                  index() < stepIndex() ? 'complete' : index() === stepIndex() ? 'current' : 'upcoming'
-                }
-                aria-current={index() === stepIndex() ? 'step' : undefined}
-              >
-                <span class="steps__dot" />
-                {label}
-              </li>
-            )}
-          </For>
-        </ol>
+        <Steps current={0} />
 
         <Switch>
           <Match when={step().name === 'choose'}>
-            <h1>{props.isFirst ? 'Connect your first mailbox' : 'Connect another mailbox'}</h1>
+            <h1>Connect your mailbox</h1>
             <p class="lead">
               Inhouse downloads your mail to this computer and analyzes it here with a local model.
             </p>
@@ -90,11 +65,6 @@ export function ConnectWizard(props: {
             <p class="hint">More providers will be added later.</p>
 
             <div class="actions">
-              <Show when={props.onClose}>
-                <button class="button" onClick={() => props.onClose?.()}>
-                  Cancel
-                </button>
-              </Show>
               <button class="button button--primary" onClick={connect}>
                 Continue with Gmail
               </button>
@@ -132,7 +102,8 @@ export function ConnectWizard(props: {
                 </span>
                 <h1>Mailbox connected</h1>
                 <p class="lead">
-                  Inhouse can now read mail from <strong>{account().email}</strong>.
+                  Inhouse can now read mail from <strong>{account().email}</strong>. Next, it needs
+                  a model to analyze that mail with.
                 </p>
 
                 <div class="actions">
