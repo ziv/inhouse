@@ -1,3 +1,5 @@
+import type { SyncRange } from '../../shared/types'
+
 /** File and disk sizes, in decimal units like the operating system shows them. */
 export function formatBytes(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
@@ -17,4 +19,28 @@ export function formatTimeLeft(seconds: number): string {
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   return rest === 0 ? `about ${hours} h left` : `about ${hours} h ${rest} min left`
+}
+
+export function formatCount(value: number): string {
+  return value.toLocaleString('en-US')
+}
+
+/** The history periods as offered when choosing one. */
+export const RANGE_LABELS: Record<SyncRange, string> = {
+  day: 'The last day',
+  week: 'The last week',
+  month: 'The last month',
+  year: 'The last year',
+  decade: 'The last 10 years',
+  all: 'Everything'
+}
+
+/** The same periods, phrased to describe mail that was downloaded. */
+export const RANGE_SUMMARIES: Record<SyncRange, string> = {
+  day: 'From the last day',
+  week: 'From the last week',
+  month: 'From the last month',
+  year: 'From the last year',
+  decade: 'From the last 10 years',
+  all: 'All mail'
 }

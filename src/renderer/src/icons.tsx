@@ -46,3 +46,12 @@ export function ChipIcon() {
     </svg>
   )
 }
+
+export function InboxIcon() {
+  return (
+    <svg {...base}>
+      <path d="M4 13 6.2 5.6A2 2 0 0 1 8.1 4h7.8a2 2 0 0 1 1.9 1.6L20 13" />
+      <path d="M4 13h4.5a3.5 3.5 0 0 0 7 0H20v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+    </svg>
+  )
+}

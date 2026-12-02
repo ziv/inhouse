@@ -86,6 +86,15 @@ export function getCredentials<T>(id: string): T | null {
   return JSON.parse(safeStorage.decryptString(Buffer.from(account.credentials, 'base64'))) as T
 }
 
+/** Replaces the stored credentials of an existing account, for example after a token refresh. */
+export function updateCredentials(id: string, credentials: unknown): void {
+  const file = read()
+  const account = file.accounts.find((a) => a.id === id)
+  if (!account) return
+  account.credentials = encrypt(credentials)
+  write(file)
+}
+
 export function removeAccount(id: string): void {
   const file = read()
   write({ ...file, accounts: file.accounts.filter((a) => a.id !== id) })

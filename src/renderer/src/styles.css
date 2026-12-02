@@ -425,6 +425,43 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+/* History step */
+
+.ranges {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.range {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.range[data-selected='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.range:has(.range__input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.range__input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.hint--danger {
+  color: var(--danger);
+}
+
 /* Home */
 
 .home {
@@ -490,4 +527,28 @@ h1 {
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
+}
+
+.row__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.row .progress {
+  margin-top: 0;
+  height: 6px;
+}
+
+.row__text--danger span:last-child {
+  color: var(--danger);
+  user-select: text;
+}
+
+/* The surrounding card shows keyboard focus for these, so the control itself need not. */
+.model__input:focus-visible,
+.range__input:focus-visible {
+  outline: none;
 }

@@ -3,6 +3,7 @@ import { IPC, type Account, type ConnectResult } from '../shared/types'
 import { getCredentials, listAccounts, removeAccount, saveAccount } from './accounts/store'
 import { getGoogleOAuthConfig } from './config'
 import { toConnectFailure } from './errors'
+import { deleteMailFor } from './mail/ipc'
 import { checkGmailAccess } from './providers/gmail/api'
 import { authorizeGmail, revokeGmailToken, type GmailTokens } from './providers/gmail/oauth'
 
@@ -19,6 +20,7 @@ export function registerIpcHandlers(): void {
     } catch (err) {
       console.warn('Could not read the stored credentials; removing the account anyway.', err)
     }
+    deleteMailFor(id)
     removeAccount(id)
     if (tokens) await revokeGmailToken(tokens.refreshToken)
   })

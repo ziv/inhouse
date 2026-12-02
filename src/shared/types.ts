@@ -95,6 +95,31 @@ export type DownloadResult =
   | { ok: true; model: InstalledModel }
   | { ok: false; code: DownloadErrorCode; message: string }
 
+/** How far back to download mail. */
+export type SyncRange = 'day' | 'week' | 'month' | 'year' | 'decade' | 'all'
+
+export const SYNC_RANGES: readonly SyncRange[] = ['day', 'week', 'month', 'year', 'decade', 'all']
+
+/** Where the download of one mailbox stands. */
+export interface SyncStatus {
+  accountId: string
+  range: SyncRange
+  /** "listing" collects the ids of matching messages; "downloading" fetches their content. */
+  phase: 'listing' | 'downloading' | 'done'
+  /** Work is happening right now. */
+  running: boolean
+  /** Paused by the person. Stays paused across restarts until resumed. */
+  paused: boolean
+  /** Why it stopped, when it stopped on its own. */
+  error: string | null
+  /** The Google sign-in is no longer valid, so retrying will not help. */
+  needsSignIn: boolean
+  /** Messages found in the chosen range so far. */
+  found: number
+  /** Messages whose content is stored locally. */
+  downloaded: number
+}
+
 /** The API the preload script exposes to the renderer as `window.inhouse`. */
 export interface InhouseApi {
   listAccounts(): Promise<Account[]>
@@ -115,6 +140,16 @@ export interface InhouseApi {
   /** Returns a function that stops listening. */
   onModelDownloadProgress(listener: (progress: DownloadProgress) => void): () => void
 
+  /** One entry for every mailbox whose history range has been chosen. */
+  getSyncStatuses(): Promise<SyncStatus[]>
+  /** Chooses the range for a mailbox and starts downloading its mail. */
+  startSync(accountId: string, range: SyncRange): Promise<SyncStatus>
+  pauseSync(accountId: string): Promise<void>
+  /** Continues a paused or failed download. */
+  resumeSync(accountId: string): Promise<void>
+  /** Returns a function that stops listening. */
+  onSyncProgress(listener: (status: SyncStatus) => void): () => void
+
   quit(): Promise<void>
 }
 
@@ -128,5 +163,10 @@ export const IPC = {
   downloadModel: 'models:download',
   cancelModelDownload: 'models:cancel-download',
   modelDownloadProgress: 'models:download-progress',
+  getSyncStatuses: 'sync:statuses',
+  startSync: 'sync:start',
+  pauseSync: 'sync:pause',
+  resumeSync: 'sync:resume',
+  syncProgress: 'sync:progress',
   quit: 'app:quit'
 } as const

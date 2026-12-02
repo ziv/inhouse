@@ -1,6 +1,6 @@
 import { For } from 'solid-js'
 
-const LABELS = ['Mailbox', 'Model']
+const LABELS = ['Mailbox', 'Model', 'Mail']
 
 /** Progress through first-run setup. `current` is the index of the active step. */
 export function Steps(props: { current: number }) {

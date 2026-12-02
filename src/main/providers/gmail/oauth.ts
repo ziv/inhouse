@@ -87,6 +87,50 @@ export async function authorizeGmail(
   }
 }
 
+/** Thrown when Google no longer accepts the stored sign-in and the person has to connect again. */
+export class SignInRequiredError extends Error {
+  constructor() {
+    super('The Google sign-in has expired. Disconnect the mailbox and connect it again.')
+    this.name = 'SignInRequiredError'
+  }
+}
+
+/** Trades the long-lived refresh token for a fresh one-hour access token. */
+export async function refreshGmailTokens(
+  config: GoogleOAuthConfig,
+  tokens: GmailTokens,
+  signal?: AbortSignal
+): Promise<GmailTokens> {
+  const response = await fetch(TOKEN_ENDPOINT, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refreshToken,
+      client_id: config.clientId,
+      client_secret: config.clientSecret
+    }),
+    signal
+  })
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>
+
+  // Revoked by the person, or expired (after 7 days while the app is in testing).
+  if (response.status === 400 && body.error === 'invalid_grant') {
+    throw new SignInRequiredError()
+  }
+  const { access_token, expires_in, refresh_token } = body
+  if (!response.ok || typeof access_token !== 'string' || typeof expires_in !== 'number') {
+    const detail = body.error_description ?? body.error ?? `HTTP ${response.status}`
+    throw new Error(`Google could not refresh the sign-in: ${String(detail)}`)
+  }
+  return {
+    ...tokens,
+    accessToken: access_token,
+    expiresAt: Date.now() + expires_in * 1000,
+    // Google only sends a new refresh token when it rotates the old one.
+    refreshToken: typeof refresh_token === 'string' ? refresh_token : tokens.refreshToken
+  }
+}
+
 /** Best effort: tells Google to invalidate the grant when an account is removed. */
 export async function revokeGmailToken(refreshToken: string): Promise<void> {
   try {
