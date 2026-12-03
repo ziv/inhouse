@@ -5,8 +5,11 @@ appId: io.github.ziv.inhouse
 productName: Inhouse
 copyright: Copyright © 2026 Ziv Perry
 
+# build/ holds the icon: icon.svg is the drawing, icon.png and icon.icns are
+# made from it (see the README).
 directories:
   output: dist
+  buildResources: build
 
 # Only the built code. Sources and .env stay out; the Google client from .env
 # is already compiled into out/main at build time.
@@ -26,6 +29,7 @@ npmRebuild: false
 
 mac:
   category: public.app-category.productivity
+  icon: build/icon.icns
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
   # Apple Silicon only: that is the only ready-made model runtime installed here.
   target:

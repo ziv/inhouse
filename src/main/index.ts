@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, nativeImage, shell } from 'electron'
 import { registerIpcHandlers } from './ipc'
 import { registerBrowseIpcHandlers } from './mail/browse-ipc'
 import { registerMailIpcHandlers, resumeInterruptedSyncs } from './mail/ipc'
@@ -7,6 +7,16 @@ import { checkAnswersAtStartup, registerAnalysisIpcHandlers, startAnalysis } fro
 import { registerModelIpcHandlers } from './models/ipc'
 
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL
+
+/**
+ * A packaged app carries its icon; one run from source would show Electron's.
+ * On macOS the Dock is given the project's own icon instead, when it is there.
+ */
+function useProjectIcon(): void {
+  if (app.isPackaged || process.platform !== 'darwin') return
+  const icon = nativeImage.createFromPath(join(__dirname, '../../build/icon.png'))
+  if (!icon.isEmpty()) app.dock?.setIcon(icon)
+}
 
 function createWindow(): void {
   const window = new BrowserWindow({
@@ -65,6 +75,7 @@ if (!app.requestSingleInstanceLock()) {
     registerMailIpcHandlers()
     registerAnalysisIpcHandlers()
     registerBrowseIpcHandlers()
+    useProjectIcon()
     createWindow()
     resumeInterruptedSyncs()
     startAnalysis()

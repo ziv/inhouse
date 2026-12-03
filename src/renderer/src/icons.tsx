@@ -27,12 +27,12 @@ function Icon(props: IconProps & { children: JSX.Element; filled?: boolean }) {
   )
 }
 
-/** The app's own mark: a house with a letter's fold in it. */
+/** The app's own mark: an envelope drawn in one line, open at its top corner. */
 export function LogoIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <path d="M4 11.2 12 4l8 7.2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
-      <path d="m8 12.5 4 3.2 4-3.2" />
+      {/* The same drawing as the app's icon (build/icon.svg), brought to this grid. */}
+      <path d="M3.25 5.23H19.5A1.83 1.83 0 0 1 21.33 7.05V16.93A1.85 1.85 0 0 1 19.48 18.78H4.53A1.85 1.85 0 0 1 2.68 16.93V8.83Q2.73 7.6 3.9 8.05L10.95 11.48Q12 11.99 13.05 11.48L18.85 8.65" />
     </Icon>
   )
 }

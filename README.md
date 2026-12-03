@@ -373,6 +373,10 @@ Things to know before handing a build to someone:
   accepts from a download, and people will have to override Gatekeeper to open
   it.
 - Packaging settings are in [electron-builder.yml](electron-builder.yml).
+- The app's icon is drawn in [build/icon.svg](build/icon.svg). After changing
+  it, make `build/icon.png` from it at 1024 by 1024 (any SVG tool will do, for
+  example `inkscape build/icon.svg --export-type=png --export-filename=build/icon.png -w 1024 -h 1024`)
+  and `build/icon.icns` from that with macOS's `sips` and `iconutil`.
 
 ## Models
 
