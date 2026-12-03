@@ -34,6 +34,7 @@ run it from source.
 - [Feature requests and bug reports](#feature-requests-and-bug-reports)
 - [Project layout](#project-layout)
 - [Security](#security)
+- [Privacy and terms](#privacy-and-terms)
 - [License](#license)
 
 ## What it does today
@@ -518,6 +519,14 @@ docs/specs/          Design documents
 
 See [SECURITY.md](SECURITY.md) for what is stored, what protects it, what does
 not, and how to report a problem.
+
+## Privacy and terms
+
+- [Privacy Policy](PRIVACY.md): what Inhouse reads from your Google account,
+  what it does with it, and where it is kept. In short, your mail stays on
+  your computer.
+- [Terms of Service](TERMS.md): the terms for using a published build and the
+  Google client that comes with it.
 
 ## License
 
