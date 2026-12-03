@@ -114,11 +114,22 @@ export function deleteMailFor(accountId: string): void {
   store().deleteAccount(accountId)
 }
 
-/** Looks for mail that arrived after the newest stored message of a mailbox. */
-function checkNewMail(accountId: string): void {
+/**
+ * Looks for mail that arrived after the newest stored message of a mailbox.
+ * A download that has not finished finds new mail by itself; when the mailbox
+ * was asked for by name it is carried on, otherwise it is left as it is, so a
+ * download someone paused stays paused.
+ */
+function checkNewMail(accountId: string, named: boolean): void {
   const record = store().getSync(accountId)
-  // A download still under way finds the new mail by itself.
-  if (!record || record.phase !== 'done' || running.has(accountId)) return
+  if (!record || running.has(accountId)) return
+  if (record.phase !== 'done') {
+    if (named && !record.needsSignIn) {
+      store().setPaused(accountId, false)
+      launch(accountId)
+    }
+    return
+  }
   const newest = store().newestDate(accountId)
   let listAfter = newest === null ? null : Math.floor(newest / 1000) - NEW_MAIL_OVERLAP_S
   // Never further back than the range itself.
@@ -165,7 +176,7 @@ export function registerMailIpcHandlers(): void {
   ipcMain.handle(IPC.checkNewMail, (_event, accountId: unknown): void => {
     const ids =
       typeof accountId === 'string' ? [accountId] : listAccounts().map((account) => account.id)
-    for (const id of ids) checkNewMail(id)
+    for (const id of ids) checkNewMail(id, typeof accountId === 'string')
   })
 
   ipcMain.handle(IPC.clearMail, (): void => {

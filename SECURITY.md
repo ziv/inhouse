@@ -75,6 +75,11 @@ this project. Mail text is never sent to an AI service; the model runs locally.
   minutes.
 - Disconnecting a mailbox (Settings → Mailboxes) revokes the token at Google
   and deletes that mailbox's mail and answers from the computer.
+- "Delete all downloaded mail" in the same place deletes the mail and answers
+  of every mailbox and keeps the sign-ins. The database file is rebuilt
+  afterwards, so the deleted mail is not left in unused parts of the file.
+  Disconnecting a single mailbox does not rebuild the file: its rows are
+  deleted, and the space they took is reused or cleared later.
 
 **Stored tokens**
 
@@ -159,7 +164,9 @@ Be aware of these before trusting the app with your mail.
 ## Removing your data
 
 1. In the app, open Settings → Mailboxes and disconnect each mailbox. This
-   revokes the app's access at Google and deletes the downloaded mail.
+   revokes the app's access at Google and deletes the downloaded mail. To
+   remove only the mail and stay connected, use "Delete all downloaded mail"
+   there instead.
 2. Delete the data folder (on macOS, `~/Library/Application Support/inhouse/`)
    to remove the model and everything else.
 3. If you want to be sure, check

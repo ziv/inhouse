@@ -40,7 +40,7 @@ export function HistorySetup(props: { account: Account; onStarted: () => void })
         <div class="ranges" role="radiogroup" aria-label="Period">
           <For each={SYNC_RANGES}>
             {(option) => (
-              <label class="range" data-selected={range() === option}>
+              <label class="range" data-selected={range() === option ? 'true' : 'false'}>
                 <input
                   class="range__input"
                   type="radio"

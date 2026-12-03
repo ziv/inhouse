@@ -9,10 +9,11 @@ import {
   type SyncStatus
 } from '../../shared/types'
 import { AnswerMarks, AnswerTexts, fieldsById } from './Answers'
-import { formatBytes, formatCount, formatTimeLeft, RANGE_SUMMARIES, senderName } from './format'
+import { describeMail, formatBytes, formatCount, formatSince, formatTimeLeft, senderName } from './format'
 import {
   ChartIcon,
   ChipIcon,
+  DownloadIcon,
   InboxIcon,
   ListIcon,
   MailIcon,
@@ -39,6 +40,8 @@ export function Dashboard(props: {
   definition: Definition
   onPause: (accountId: string) => void
   onResume: (accountId: string) => void
+  /** Look for mail that arrived since the last download. */
+  onCheckNew: (accountId: string) => void
   onPauseAnalysis: () => void
   onResumeAnalysis: () => void
 }) {
@@ -145,6 +148,7 @@ export function Dashboard(props: {
                     view={describeSync(status())}
                     onPause={() => props.onPause(account.id)}
                     onResume={() => props.onResume(account.id)}
+                    onCheck={() => props.onCheckNew(account.id)}
                   />
                 )}
               </Show>
@@ -253,7 +257,7 @@ interface SyncView {
   detail: string
   /** 0 to 1 while content is downloading, otherwise null. */
   progress: number | null
-  action: 'pause' | 'resume' | 'retry' | null
+  action: 'pause' | 'resume' | 'retry' | 'check' | null
   failed: boolean
 }
 
@@ -264,6 +268,7 @@ function ProgressRow(props: {
   view: SyncView
   onPause: () => void
   onResume: () => void
+  onCheck?: () => void
 }) {
   return (
     <li class="row" data-failed={props.view.failed ? 'true' : 'false'}>
@@ -300,20 +305,26 @@ function ProgressRow(props: {
           {props.view.action === 'retry' ? 'Try again' : 'Resume'}
         </button>
       </Show>
+      <Show when={props.view.action === 'check'}>
+        <button class="button button--ghost" onClick={() => props.onCheck?.()}>
+          <DownloadIcon size={16} />
+          Get new mail
+        </button>
+      </Show>
     </li>
   )
 }
 
 function describeSync(status: SyncStatus): SyncView {
-  const period = RANGE_SUMMARIES[status.range]
+  const period = formatSince(status.since)
   const tally = `${formatCount(status.downloaded)} of ${formatCount(status.found)} messages`
 
   if (status.phase === 'done') {
     return {
       title: `${formatCount(status.downloaded)} messages downloaded`,
-      detail: period,
+      detail: describeMail(status),
       progress: null,
-      action: null,
+      action: 'check',
       failed: false
     }
   }

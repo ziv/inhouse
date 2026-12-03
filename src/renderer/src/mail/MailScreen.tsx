@@ -6,6 +6,7 @@ import type {
   MailListItem
 } from '../../../shared/mail'
 import type { Definition } from '../../../shared/schema'
+import type { SyncStatus } from '../../../shared/types'
 import { AnswerMarks, fieldsById, summaryOf } from '../Answers'
 import { avatarOf, formatCount, formatListDate, senderName } from '../format'
 import { FilterIcon, InboxIcon, PaperclipIcon, RefreshIcon, SearchIcon } from '../icons'
@@ -20,6 +21,10 @@ const LOAD_MORE_WITHIN_PX = 400
 /** Neither the list nor the conversation can be dragged smaller than this. */
 const MIN_PANE_PX = 170
 const CHAT_HEIGHT_KEY = 'inhouse.chatHeight'
+/** While mail is arriving, the list is read again at most this often. */
+const ARRIVAL_RELOAD_MS = 4000
+/** Arriving mail is only shown by itself while the list is this close to its top. */
+const AT_TOP_PX = 40
 
 function storedChatHeight(): number | null {
   const value = Number(localStorage.getItem(CHAT_HEIGHT_KEY))
@@ -31,7 +36,7 @@ function storedChatHeight(): number | null {
  * right, and the conversation with the model under them. A message that is
  * opened takes the place of the list until it is closed. Read-only throughout.
  */
-export function MailScreen(props: { definition: Definition }) {
+export function MailScreen(props: { definition: Definition; syncs: SyncStatus[] }) {
   const chips = () => fieldsById(props.definition, props.definition.display.listChips)
 
   const [filter, setFilter] = createSignal<MailFilter>({})
@@ -82,6 +87,28 @@ export function MailScreen(props: { definition: Definition }) {
       loadingMore = false
     }
   }
+
+  /** A download is going on in some mailbox. */
+  const downloading = (): boolean => props.syncs.some((sync) => sync.running)
+
+  /** Asks every mailbox for mail that arrived since the last download. */
+  function getNewMail(): void {
+    void window.inhouse.checkNewMail()
+    void load()
+  }
+
+  // Mail that arrives shows up by itself, unless the person is further down the
+  // list, where putting the first page back would lose their place.
+  let lastArrival = 0
+  onCleanup(
+    window.inhouse.onSyncProgress((status) => {
+      if ((list?.scrollTop ?? 0) > AT_TOP_PX) return
+      const now = Date.now()
+      if (status.running && now - lastArrival < ARRIVAL_RELOAD_MS) return
+      lastArrival = now
+      void load()
+    })
+  )
 
   function changeFilter(changed: MailFilter): void {
     setFilter(changed)
@@ -236,9 +263,10 @@ export function MailScreen(props: { definition: Definition }) {
               <span class="toolbar__count">{count()}</span>
               <button
                 class="icon-button"
-                aria-label="Refresh the list"
-                title="Refresh the list"
-                onClick={() => void load()}
+                data-busy={downloading() ? 'true' : 'false'}
+                aria-label={downloading() ? 'Downloading mail' : 'Get new mail'}
+                title={downloading() ? 'Downloading mail…' : 'Get new mail'}
+                onClick={getNewMail}
               >
                 <RefreshIcon />
               </button>

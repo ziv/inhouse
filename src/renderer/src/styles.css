@@ -477,6 +477,11 @@ strong {
   opacity: 0.3;
 }
 
+/* Turning while the work it stands for is going on. */
+.icon-button[data-busy='true'] .icon {
+  animation: spin 1.4s linear infinite;
+}
+
 .icon-button__count {
   position: absolute;
   top: -3px;
@@ -2355,6 +2360,23 @@ select.field {
   gap: 6px;
 }
 
+/* A mailbox has more to do than fits beside its name, so its buttons go under it. */
+.library__model--mailbox {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.library__actions--row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.library__actions--row .button--quiet {
+  margin-left: auto;
+}
+
 .tries {
   display: flex;
   flex-direction: column;
@@ -2742,6 +2764,11 @@ select.field {
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   margin-top: 20px;
+}
+
+.ranges--dialog {
+  margin: 14px 0;
+  color: var(--text);
 }
 
 @media (prefers-reduced-motion: reduce) {

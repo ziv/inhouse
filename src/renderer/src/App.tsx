@@ -215,7 +215,9 @@ export function App() {
                   <div class="screen" hidden={screen() !== 'mail'}>
                     {/* Built anew when the questions change: filters and chips follow them. */}
                     <Show when={current().definition} keyed>
-                      {(definition) => <MailScreen definition={definition} />}
+                      {(definition) => (
+                        <MailScreen definition={definition} syncs={current().syncs} />
+                      )}
                     </Show>
                   </div>
                   <Show when={screen() === 'status'}>
@@ -228,6 +230,7 @@ export function App() {
                       definition={current().definition}
                       onPause={(accountId) => void window.inhouse.pauseSync(accountId)}
                       onResume={(accountId) => void window.inhouse.resumeSync(accountId)}
+                      onCheckNew={(accountId) => void window.inhouse.checkNewMail(accountId)}
                       onPauseAnalysis={() => void window.inhouse.pauseAnalysis()}
                       onResumeAnalysis={() => void window.inhouse.resumeAnalysis()}
                     />

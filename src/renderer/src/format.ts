@@ -47,14 +47,24 @@ export const RANGE_LABELS: Record<SyncRange, string> = {
   all: 'Everything'
 }
 
-/** The same periods, phrased to describe mail that was downloaded. */
-export const RANGE_SUMMARIES: Record<SyncRange, string> = {
-  day: 'From the last day',
-  week: 'From the last week',
-  month: 'From the last month',
-  year: 'From the last year',
-  decade: 'From the last 10 years',
-  all: 'All mail'
+/** How far back the downloaded mail of a mailbox goes, from the moment it starts at. */
+export function formatSince(since: number | null): string {
+  return since === null ? 'All mail' : `Since ${formatDate(since)}`
+}
+
+/** A day with its year, such as "Nov 3, 2026". */
+export function formatDate(epochMs: number): string {
+  return new Date(epochMs).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  })
+}
+
+/** A mailbox's downloaded mail in a few words: how far back it goes and when it was last checked. */
+export function describeMail(status: { since: number | null; checkedAt: number | null }): string {
+  const since = formatSince(status.since)
+  return status.checkedAt === null ? since : `${since} · checked ${formatListDate(status.checkedAt)}`
 }
 
 export function formatMoney(amount: number, currency: string): string {

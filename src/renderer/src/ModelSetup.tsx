@@ -137,7 +137,7 @@ export function ModelSetup(props: { onFinished: () => void }) {
                 <div class="models" role="radiogroup" aria-label="Model">
                   <For each={result().options}>
                     {(option) => (
-                      <label class="model" data-selected={selectedId() === option.id}>
+                      <label class="model" data-selected={selectedId() === option.id ? 'true' : 'false'}>
                         <input
                           class="model__input"
                           type="radio"

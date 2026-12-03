@@ -57,6 +57,8 @@ The app walks you through three setup steps and then opens on three screens.
 
 - A list of your downloaded mail, newest first, that loads more as you scroll.
   Each line shows the sender, the subject, the model's summary and its answers.
+  The button at the end of the bar above it gets the mail that arrived since
+  the last download, from every mailbox.
 - Filters in a panel beside the list, which can be hidden, on everything that
   is known about a message:
   - text (searches subject, sender, recipients, Gmail's preview snippet and the
@@ -97,10 +99,15 @@ The app walks you through three setup steps and then opens on three screens.
 - **Conversation**: the instructions for the conversation area and how much it
   may read and write.
 - **Model**: download another model, switch to it, or delete a model file.
-- **Mailboxes**: connect another Gmail mailbox, or disconnect one.
-  Disconnecting revokes Inhouse's access at Google and deletes that mailbox's
-  mail and answers from the computer. Disconnecting the last one brings back
-  the setup steps.
+- **Mailboxes**: for each mailbox, get the mail that arrived since the last
+  download, or get older mail by choosing a period that reaches further back;
+  mail already downloaded is kept and not downloaded again. Connect another
+  Gmail mailbox, or disconnect one. Disconnecting revokes Inhouse's access at
+  Google and deletes that mailbox's mail and answers from the computer.
+  Disconnecting the last one brings back the setup steps.
+  **Delete all downloaded mail** removes every message and every answer for
+  all mailboxes and keeps the mailboxes connected, the questions and the model;
+  Inhouse then asks again how far back to read.
 - **Appearance**: light, dark, or the same as the computer, and one of seven
   colours for the window. The button at the top right of the window switches
   between light and dark as well.
@@ -112,8 +119,11 @@ Knowing this is useful before you ask for something.
 - **It never changes your mailbox.** No sending, replying, archiving, deleting,
   labelling or marking as read. The access it asks Google for does not allow
   any of these.
-- **No new mail after the first download.** It downloads the range you chose
-  once. It does not yet pick up mail that arrives later.
+- **New mail does not arrive by itself.** Inhouse downloads when you ask: the
+  button above the list, the Status screen, or Settings → Mailboxes. It does
+  not check Gmail in the background.
+- **What changes in Gmail later is not followed.** A message you delete, read
+  or star in Gmail after it was downloaded stays here as it was.
 - **No search inside the full text** of messages. The text filter covers the
   fields listed above.
 - **No labels you created yourself.** Only Gmail's built-in labels are shown.
@@ -441,8 +451,9 @@ Known rough edges:
 - The model's answers are not always right. Hebrew summaries are readable but
   have small grammar mistakes, relative dates ("by Thursday") are sometimes off
   by a day, and the line between `read` and `none` is not stable.
-- The list does not refresh by itself while mail is still being downloaded or
-  analyzed; there is a Refresh link.
+- The list shows mail as it is downloaded only while you are at its top, and
+  does not show new answers as they are given; getting new mail or changing a
+  filter reads it again.
 
 ## Feature requests and bug reports
 

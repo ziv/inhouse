@@ -8,6 +8,8 @@ export function ConfirmDialog(props: {
   title: string
   /** What the button that goes ahead says, e.g. "Delete answers and save". */
   confirm: string
+  /** How the button that goes ahead looks. It deletes something unless told otherwise. */
+  tone?: 'danger' | 'primary'
   onConfirm: () => void
   onCancel: () => void
   children: JSX.Element
@@ -33,7 +35,10 @@ export function ConfirmDialog(props: {
         <button class="button" autofocus onClick={() => props.onCancel()}>
           Cancel
         </button>
-        <button class="button button--danger" onClick={() => props.onConfirm()}>
+        <button
+          class={props.tone === 'primary' ? 'button button--primary' : 'button button--danger'}
+          onClick={() => props.onConfirm()}
+        >
           {props.confirm}
         </button>
       </div>
