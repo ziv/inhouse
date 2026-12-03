@@ -1,11 +1,12 @@
 import type { ChatPrompt } from './chat'
+import type { AnswerFormat } from './compile'
 import type { Prompt } from './prompt'
 
 // Messages between the main process and the process that runs the model.
 
 export type EngineRequest =
   | { type: 'load'; modelPath: string }
-  | { type: 'ask'; id: number; prompt: Prompt }
+  | { type: 'ask'; id: number; prompt: Prompt; format: AnswerFormat }
   | { type: 'chat'; id: number; chat: ChatPrompt }
   | { type: 'cancel'; id: number }
 

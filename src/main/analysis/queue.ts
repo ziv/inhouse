@@ -1,5 +1,5 @@
-import { parseAnswer } from './format'
-import { buildPrompt, PROMPT_VERSION, skipReason, type Prompt } from './prompt'
+import type { AnswerFormat, CompiledDefinition } from './compile'
+import type { Prompt } from './prompt'
 import type { AnalysisStore } from './store'
 
 // Imports nothing from Electron and does not know how the model is run, so it
@@ -23,10 +23,16 @@ export class ModelCrashedError extends Error {
 
 export interface AnalysisRunOptions {
   store: AnalysisStore
+  /** What is asked, and how the answer is held to it and read back. */
+  compiled: CompiledDefinition
   /** Id of the model in use, recorded next to every answer. */
   modelId: string
   /** Asks the model; resolves with its raw answer and how long it took. */
-  ask: (prompt: Prompt, signal: AbortSignal) => Promise<{ text: string; ms: number }>
+  ask: (
+    prompt: Prompt,
+    format: AnswerFormat,
+    signal: AbortSignal
+  ) => Promise<{ text: string; ms: number }>
   /** The address of a connected mailbox, or null once it has been disconnected. */
   ownerEmail: (accountId: string) => string | null
   signal: AbortSignal
@@ -46,13 +52,13 @@ const MAX_CRASHES_IN_A_ROW = 3
  * each answer is stored as soon as it arrives.
  */
 export async function runAnalysis(options: AnalysisRunOptions): Promise<void> {
-  const { store, modelId, ask, ownerEmail, signal, onProgress } = options
+  const { store, compiled, modelId, ask, ownerEmail, signal, onProgress } = options
   const now = options.now ?? Date.now
   let crashes = 0
 
   for (;;) {
     signal.throwIfAborted()
-    const batch = store.pendingIds(PROMPT_VERSION, BATCH)
+    const batch = store.pendingIds(BATCH)
     if (batch.length === 0) return
 
     let recorded = 0
@@ -64,17 +70,17 @@ export async function runAnalysis(options: AnalysisRunOptions): Promise<void> {
       if (owner === null || message === null) continue
       recorded++
 
-      const skip = skipReason(message)
+      const skip = compiled.skipReason(message)
       if (skip) {
-        store.saveSkipped(accountId, id, PROMPT_VERSION, now(), skip)
+        store.saveSkipped(accountId, id, now(), skip)
         onProgress?.(null)
         continue
       }
 
-      const run = { promptVersion: PROMPT_VERSION, modelId, now: now() }
+      const run = { modelId, now: now() }
       let reply: { text: string; ms: number }
       try {
-        reply = await ask(buildPrompt(message, owner), signal)
+        reply = await ask(compiled.buildPrompt(message, owner), compiled.format, signal)
         crashes = 0
       } catch (err) {
         signal.throwIfAborted()
@@ -89,7 +95,7 @@ export async function runAnalysis(options: AnalysisRunOptions): Promise<void> {
       }
       signal.throwIfAborted()
 
-      const answer = parseAnswer(reply.text, message.internalDate)
+      const answer = compiled.parse(reply.text, message.internalDate)
       if (answer) {
         store.saveDone(accountId, id, { ...run, now: now(), durationMs: reply.ms }, answer)
       } else {

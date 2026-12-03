@@ -1,5 +1,6 @@
 import { utilityProcess, type UtilityProcess } from 'electron'
 import type { ChatPrompt } from './chat'
+import type { AnswerFormat } from './compile'
 import type { Prompt } from './prompt'
 import type { EngineReply, EngineRequest } from './protocol'
 import { ModelCrashedError, ModelUnavailableError } from './queue'
@@ -35,9 +36,13 @@ export class ModelEngine {
     this.modelPath = modelPath
   }
 
-  /** Asks the fixed questions about one message. */
-  ask(prompt: Prompt, signal: AbortSignal): Promise<{ text: string; ms: number }> {
-    return this.request((id) => ({ type: 'ask', id, prompt }), signal)
+  /** Asks the definition's questions about one message, holding the answer to `format`. */
+  ask(
+    prompt: Prompt,
+    format: AnswerFormat,
+    signal: AbortSignal
+  ): Promise<{ text: string; ms: number }> {
+    return this.request((id) => ({ type: 'ask', id, prompt, format }), signal)
   }
 
   /** Asks a free question about the mail; the answer is also delivered piece by piece. */

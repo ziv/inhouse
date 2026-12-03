@@ -6,7 +6,7 @@ import type {
   LlamaGrammar
 } from 'node-llama-cpp'
 import type { ChatPrompt } from './chat'
-import { ANSWER_GRAMMAR, MAX_ANSWER_TOKENS } from './format'
+import type { AnswerFormat } from './compile'
 import type { Prompt } from './prompt'
 import type { EngineReply, EngineRequest } from './protocol'
 
@@ -16,17 +16,15 @@ import type { EngineReply, EngineRequest } from './protocol'
 
 /** Room for the instructions, what is being read and the answer. */
 const CONTEXT_TOKENS = 8192
-/** The message text is cut to this. Reading is what takes the model most of its time. */
-const MAX_BODY_TOKENS = 600
+/** Left free in the context for what the chat format itself adds around the text. */
+const CONTEXT_MARGIN = 200
+const TURN_OVERHEAD = 8
 
-// A question about the mail: how much of the mail the model gets to read.
-// Every 250 tokens or so is a second of waiting before the answer starts.
-const CHAT_ROWS_TOKENS = 3000
-const CHAT_OPEN_TOKENS = 1200
-const CHAT_ANSWER_TOKENS = 700
+/** Grammars are built once per definition; a few are kept for when a draft is being tried. */
+const MAX_GRAMMARS = 4
 
 interface Runtime {
-  ask: (prompt: Prompt, signal: AbortSignal) => Promise<string>
+  ask: (prompt: Prompt, format: AnswerFormat, signal: AbortSignal) => Promise<string>
   chat: (
     chat: ChatPrompt,
     signal: AbortSignal,
@@ -69,7 +67,7 @@ port.on('message', ({ data }: { data: EngineRequest }) => {
       const started = Date.now()
       const text =
         data.type === 'ask'
-          ? await runtime.ask(data.prompt, controller.signal)
+          ? await runtime.ask(data.prompt, data.format, controller.signal)
           : await runtime.chat(data.chat, controller.signal, {
               scope: (included) => send({ type: 'chat-scope', id, included }),
               text: (chunk) => send({ type: 'chunk', id, text: chunk })
@@ -99,7 +97,19 @@ async function load(modelPath: string): Promise<Runtime> {
   const model = await llama.loadModel({ modelPath })
   const context = await model.createContext({ contextSize: CONTEXT_TOKENS })
   const sequence: LlamaContextSequence = context.getSequence()
-  const grammar: LlamaGrammar = new LlamaGrammar(llama, { grammar: ANSWER_GRAMMAR })
+
+  // Building a grammar takes a moment, and the same one serves every message
+  // of a definition.
+  const grammars = new Map<string, LlamaGrammar>()
+  const grammarFor = (text: string): LlamaGrammar => {
+    let grammar = grammars.get(text)
+    if (!grammar) {
+      if (grammars.size >= MAX_GRAMMARS) grammars.delete(grammars.keys().next().value!)
+      grammar = new LlamaGrammar(llama, { grammar: text })
+      grammars.set(text, grammar)
+    }
+    return grammar
+  }
 
   // Qwen and Gemma can write out their reasoning before answering. For a short
   // classification that is slow, and the reasoning would have to follow the
@@ -118,7 +128,7 @@ async function load(modelPath: string): Promise<Runtime> {
   }
 
   return {
-    async ask(prompt, signal) {
+    async ask(prompt, format, signal) {
       // A fresh conversation per message: no message may colour the next one.
       const session = new LlamaChatSession({
         contextSequence: sequence,
@@ -128,8 +138,13 @@ async function load(modelPath: string): Promise<Runtime> {
       })
       try {
         const { response } = await session.promptWithMeta(
-          `${prompt.head}\n\n${fit(prompt.body, MAX_BODY_TOKENS)}`,
-          { grammar, maxTokens: MAX_ANSWER_TOKENS, temperature: 0, signal }
+          `${prompt.head}\n\n${fit(prompt.body, format.bodyTokens)}`,
+          {
+            grammar: grammarFor(format.grammar),
+            maxTokens: format.maxTokens,
+            temperature: 0,
+            signal
+          }
         )
         return answerText(response)
       } finally {
@@ -143,7 +158,7 @@ async function load(modelPath: string): Promise<Runtime> {
       let used = 0
       for (const row of chat.rows) {
         const cost = model.tokenize(row).length + 1
-        if (used + cost > CHAT_ROWS_TOKENS) break
+        if (used + cost > chat.rowsTokens) break
         rows.push(row)
         used += cost
       }
@@ -154,8 +169,9 @@ async function load(modelPath: string): Promise<Runtime> {
           ? `All ${chat.matching} messages on the screen:`
           : `${chat.matching} messages are on the screen. These are the newest ${rows.length}:`
       const parts = [chat.facts, rows.length > 0 ? `${shown}\n${rows.join('\n')}` : 'No messages are on the screen.']
-      if (chat.open) parts.push(fit(chat.open, CHAT_OPEN_TOKENS))
+      if (chat.open) parts.push(fit(chat.open, chat.openTokens))
       parts.push(`Question: ${chat.question}`)
+      const prompt = parts.join('\n\n')
 
       const session = new LlamaChatSession({
         contextSequence: sequence,
@@ -164,18 +180,28 @@ async function load(modelPath: string): Promise<Runtime> {
         systemPrompt: chat.system
       })
       try {
-        // Earlier turns go in as plain conversation; the mail is only attached to the new question.
+        // Earlier turns go in as plain conversation; the mail is only attached to
+        // the new question. Only as many of the latest turns as there is room for.
+        const count = (text: string): number => model.tokenize(text).length
+        let room =
+          CONTEXT_TOKENS - CONTEXT_MARGIN - count(chat.system) - count(prompt) - chat.answerTokens
+        const history: typeof chat.history = []
+        for (const turn of [...chat.history].reverse()) {
+          room -= count(turn.text) + TURN_OVERHEAD
+          if (room < 0) break
+          history.unshift(turn)
+        }
         session.setChatHistory([
           ...session.getChatHistory(),
-          ...chat.history.map(
+          ...history.map(
             (turn): ChatHistoryItem =>
               turn.role === 'user'
                 ? { type: 'user', text: turn.text }
                 : { type: 'model', response: [turn.text] }
           )
         ])
-        const { response } = await session.promptWithMeta(parts.join('\n\n'), {
-          maxTokens: CHAT_ANSWER_TOKENS,
+        const { response } = await session.promptWithMeta(prompt, {
+          maxTokens: chat.answerTokens,
           temperature: 0.2,
           signal,
           onTextChunk: on.text

@@ -1,20 +1,14 @@
 import {
-  MAIL_CATEGORIES,
+  DEFAULT_CHAT_SETTINGS,
+  readChatSettings,
   type AnalyzedMessage,
-  type MailAnalysis,
-  type MailCategory
+  type ChatSettings,
+  type Tallies
 } from '../../shared/analysis'
-import type { Database } from '../db/database'
+import { DEFAULT_DEFINITION } from '../../shared/default-definition'
+import { validateDefinition, type Answer, type Answers, type Definition, type Field } from '../../shared/schema'
+import { transaction, type Database } from '../db/database'
 import type { MessageForAnalysis } from './prompt'
-
-export interface AnalysisTally {
-  /** Messages downloaded so far, across mailboxes. */
-  total: number
-  /** Messages dealt with at the current prompt version, whatever the outcome. */
-  analyzed: number
-  failed: number
-  categories: { category: MailCategory; count: number }[]
-}
 
 interface MessageRow {
   account_id: string
@@ -31,9 +25,36 @@ interface MessageRow {
   attachments: string | null
 }
 
-const PAUSED_KEY = 'analysis_paused'
+interface ValueRow {
+  account_id: string
+  message_id: string
+  field_id: string
+  option_id: string | null
+  text_value: string | null
+  number_value: number | null
+  unit: string | null
+  date_value: string | null
+}
 
-/** All reads and writes of what the model said about the mail. */
+const PAUSED_KEY = 'analysis_paused'
+const DEFINITION_KEY = 'definition'
+const FINGERPRINT_KEY = 'answers_fingerprint'
+const CHAT_KEY = 'chat'
+
+/** Rows asked for in one statement when answers are fetched for a list of messages. */
+const KEYS_PER_QUERY = 100
+
+/** How a message is named when its answers are looked up. */
+export const messageKey = (accountId: string, id: string): string => `${accountId}\n${id}`
+
+/**
+ * All reads and writes of what the model is asked and what it said.
+ *
+ * One rule holds everything together: every stored answer was given under the
+ * fingerprint in settings, and that fingerprint is the stored definition's.
+ * `saveDefinition` is the only way either changes, and when the fingerprint
+ * changes it empties the answers in the same transaction.
+ */
 export class AnalysisStore {
   private readonly db: Database
 
@@ -41,23 +62,36 @@ export class AnalysisStore {
     this.db = db
   }
 
+  // ---- the queue
+
   /**
-   * Downloaded messages with no answer at this prompt version, newest first.
-   * Only ids, so that message bodies are read one at a time as they are needed.
+   * Downloaded messages the model has not been through, newest first. Only
+   * ids, so that message bodies are read one at a time as they are needed.
    */
-  pendingIds(promptVersion: number, limit: number): { accountId: string; id: string }[] {
+  pendingIds(limit: number): { accountId: string; id: string }[] {
     const rows = this.db
       .prepare(
         `SELECT m.account_id, m.id FROM messages m
          WHERE m.fetched_at IS NOT NULL
            AND NOT EXISTS (
-             SELECT 1 FROM analysis a
-             WHERE a.account_id = m.account_id AND a.message_id = m.id AND a.prompt_version = ?
+             SELECT 1 FROM analysis_runs r
+             WHERE r.account_id = m.account_id AND r.message_id = m.id
            )
          ORDER BY m.internal_date DESC
          LIMIT ?`
       )
-      .all(promptVersion, limit) as { account_id: string; id: string }[]
+      .all(limit) as { account_id: string; id: string }[]
+    return rows.map((row) => ({ accountId: row.account_id, id: row.id }))
+  }
+
+  /** The newest downloaded messages, whether or not they have been analyzed. */
+  newestIds(limit: number): { accountId: string; id: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT account_id, id FROM messages WHERE fetched_at IS NOT NULL
+         ORDER BY internal_date DESC LIMIT ?`
+      )
+      .all(limit) as { account_id: string; id: string }[]
     return rows.map((row) => ({ accountId: row.account_id, id: row.id }))
   }
 
@@ -87,171 +121,303 @@ export class AnalysisStore {
     }
   }
 
+  // ---- writing answers
+
   saveDone(
     accountId: string,
     id: string,
-    run: { promptVersion: number; modelId: string; now: number; durationMs: number },
-    answer: MailAnalysis
+    run: { modelId: string; now: number; durationMs: number },
+    answers: Answers
   ): void {
-    this.write(accountId, id, run.promptVersion, run.now, {
+    this.write(accountId, id, run.now, {
       status: 'done',
       modelId: run.modelId,
       durationMs: run.durationMs,
-      answer
+      answers
     })
   }
 
   /** For a message that needs no answer, such as one the owner sent. */
-  saveSkipped(accountId: string, id: string, promptVersion: number, now: number, note: string): void {
-    this.write(accountId, id, promptVersion, now, { status: 'skipped', note })
+  saveSkipped(accountId: string, id: string, now: number, note: string): void {
+    this.write(accountId, id, now, { status: 'skipped', note })
   }
 
-  /** For a message the model gave no usable answer for. It is not tried again at this version. */
-  saveFailed(
-    accountId: string,
-    id: string,
-    run: { promptVersion: number; modelId: string; now: number },
-    note: string
-  ): void {
-    this.write(accountId, id, run.promptVersion, run.now, {
-      status: 'failed',
-      modelId: run.modelId,
-      note
-    })
+  /** For a message the model gave no usable answer for. It is not tried again. */
+  saveFailed(accountId: string, id: string, run: { modelId: string; now: number }, note: string): void {
+    this.write(accountId, id, run.now, { status: 'failed', modelId: run.modelId, note })
   }
 
   private write(
     accountId: string,
     id: string,
-    promptVersion: number,
     now: number,
     row: {
       status: 'done' | 'skipped' | 'failed'
       modelId?: string
       durationMs?: number
       note?: string
-      answer?: MailAnalysis
+      answers?: Answers
     }
   ): void {
-    const answer = row.answer
-    // Written only while the message still exists: its mailbox may have been
-    // disconnected while the model was busy with it.
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO analysis (
-           account_id, message_id, prompt_version, model_id, analyzed_at, duration_ms, status,
-           note, summary, category, action, deadline, importance, amount, currency
-         )
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-         WHERE EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND id = ?)`
+    transaction(this.db, () => {
+      // Written only while the message still exists: its mailbox may have been
+      // disconnected while the model was busy with it.
+      const written = this.db
+        .prepare(
+          `INSERT OR REPLACE INTO analysis_runs
+             (account_id, message_id, status, model_id, analyzed_at, duration_ms, note)
+           SELECT ?, ?, ?, ?, ?, ?, ?
+           WHERE EXISTS (SELECT 1 FROM messages WHERE account_id = ? AND id = ?)`
+        )
+        .run(
+          accountId,
+          id,
+          row.status,
+          row.modelId ?? null,
+          now,
+          row.durationMs ?? null,
+          row.note ?? null,
+          accountId,
+          id
+        )
+      this.db
+        .prepare('DELETE FROM analysis_values WHERE account_id = ? AND message_id = ?')
+        .run(accountId, id)
+      if (written.changes === 0 || !row.answers) return
+
+      const insert = this.db.prepare(
+        `INSERT INTO analysis_values
+           (account_id, message_id, field_id, option_id, text_value, number_value, unit, date_value)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(
-        accountId,
-        id,
-        promptVersion,
-        row.modelId ?? null,
-        now,
-        row.durationMs ?? null,
-        row.status,
-        row.note ?? null,
-        answer?.summary ?? null,
-        answer?.category ?? null,
-        answer?.action ?? null,
-        answer?.deadline ?? null,
-        answer?.importance ?? null,
-        answer?.amount ?? null,
-        answer?.currency ?? null,
-        accountId,
-        id
-      )
+      for (const [fieldId, answer] of Object.entries(row.answers)) {
+        const value = toColumns(answer)
+        insert.run(accountId, id, fieldId, value.option, value.text, value.number, value.unit, value.date)
+      }
+    })
   }
 
-  tally(promptVersion: number): AnalysisTally {
-    // Every count here is answered from an index alone.
-    const count = (where: string): number =>
-      (this.db.prepare(`SELECT COUNT(*) AS n FROM messages${where}`).get() as { n: number }).n
+  // ---- reading answers
+
+  /** How many messages are downloaded, dealt with, and failed. Answered from indexes alone. */
+  counts(): { total: number; analyzed: number; failed: number } {
+    const count = (sql: string): number => (this.db.prepare(sql).get() as { n: number }).n
     const total =
-      count('') -
-      count(' WHERE fetched_at IS NULL AND fetch_error IS NULL') -
-      count(' WHERE fetch_error IS NOT NULL')
-
-    const rows = this.db
-      .prepare(
-        `SELECT status, category, COUNT(*) AS n FROM analysis
-         WHERE prompt_version = ? GROUP BY status, category`
-      )
-      .all(promptVersion) as { status: string; category: string | null; n: number }[]
-
-    let analyzed = 0
-    let failed = 0
-    const byCategory = new Map<string, number>()
-    for (const row of rows) {
-      analyzed += row.n
-      if (row.status === 'failed') failed += row.n
-      if (row.status === 'done' && row.category) byCategory.set(row.category, row.n)
+      count('SELECT COUNT(*) AS n FROM messages') -
+      count('SELECT COUNT(*) AS n FROM messages WHERE fetched_at IS NULL AND fetch_error IS NULL') -
+      count('SELECT COUNT(*) AS n FROM messages WHERE fetch_error IS NOT NULL')
+    return {
+      total,
+      analyzed: count('SELECT COUNT(*) AS n FROM analysis_runs'),
+      failed: count(`SELECT COUNT(*) AS n FROM analysis_runs WHERE status = 'failed'`)
     }
-    const categories = MAIL_CATEGORIES.filter((category) => byCategory.has(category))
-      .map((category) => ({ category, count: byCategory.get(category)! }))
-      .sort((a, b) => b.count - a.count)
-    return { total, analyzed, failed, categories }
+  }
+
+  /** How often each value of the given choice questions was answered, most common first. */
+  tallies(fieldIds: readonly string[]): Tallies {
+    const tallies: Tallies = {}
+    const query = this.db.prepare(
+      `SELECT option_id, COUNT(*) AS n FROM analysis_values
+       WHERE field_id = ? AND option_id IS NOT NULL
+       GROUP BY option_id ORDER BY n DESC`
+    )
+    for (const fieldId of fieldIds) {
+      const rows = query.all(fieldId) as { option_id: string; n: number }[]
+      tallies[fieldId] = rows.map((row) => ({ optionId: row.option_id, count: row.n }))
+    }
+    return tallies
+  }
+
+  /** The answers for a list of messages, by `messageKey`. Messages without answers are absent. */
+  answersFor(
+    keys: readonly { accountId: string; id: string }[],
+    definition: Definition
+  ): Map<string, Answers> {
+    const fields = new Map(definition.fields.map((field) => [field.id, field]))
+    const found = new Map<string, Answers>()
+    for (let start = 0; start < keys.length; start += KEYS_PER_QUERY) {
+      const chunk = keys.slice(start, start + KEYS_PER_QUERY)
+      const rows = this.db
+        .prepare(
+          `SELECT account_id, message_id, field_id, option_id, text_value, number_value, unit, date_value
+           FROM analysis_values
+           WHERE (account_id, message_id) IN (VALUES ${chunk.map(() => '(?, ?)').join(', ')})`
+        )
+        .all(...chunk.flatMap((key) => [key.accountId, key.id])) as unknown as ValueRow[]
+      for (const row of rows) {
+        const field = fields.get(row.field_id)
+        const answer = field ? toAnswer(field, row) : null
+        if (!answer) continue
+        const key = messageKey(row.account_id, row.message_id)
+        const answers = found.get(key) ?? {}
+        answers[row.field_id] = answer
+        found.set(key, answers)
+      }
+    }
+    return found
   }
 
   /** The answers given most recently, newest first. */
-  recent(promptVersion: number, limit: number): AnalyzedMessage[] {
+  recent(limit: number, definition: Definition): AnalyzedMessage[] {
     const rows = this.db
       .prepare(
-        `SELECT a.account_id, a.message_id, a.summary, a.category, a.action, a.deadline,
-                a.importance, a.amount, a.currency, m.internal_date, m.from_header, m.subject
-         FROM analysis a
-         JOIN messages m ON m.account_id = a.account_id AND m.id = a.message_id
-         WHERE a.status = 'done' AND a.prompt_version = ?
-         ORDER BY a.analyzed_at DESC
+        `SELECT r.account_id, r.message_id, m.internal_date, m.from_header, m.subject
+         FROM analysis_runs r
+         JOIN messages m ON m.account_id = r.account_id AND m.id = r.message_id
+         WHERE r.status = 'done'
+         ORDER BY r.analyzed_at DESC
          LIMIT ?`
       )
-      .all(promptVersion, limit) as unknown as RecentRow[]
+      .all(limit) as {
+      account_id: string
+      message_id: string
+      internal_date: number | null
+      from_header: string | null
+      subject: string | null
+    }[]
+    const answers = this.answersFor(
+      rows.map((row) => ({ accountId: row.account_id, id: row.message_id })),
+      definition
+    )
     return rows.map((row) => ({
       accountId: row.account_id,
       id: row.message_id,
       receivedAt: row.internal_date,
       from: row.from_header,
       subject: row.subject,
-      summary: row.summary,
-      category: row.category,
-      action: row.action,
-      deadline: row.deadline,
-      importance: row.importance,
-      amount: row.amount,
-      currency: row.currency
+      answers: answers.get(messageKey(row.account_id, row.message_id)) ?? {}
     }))
   }
 
+  // ---- the definition
+
+  /** The definition in use. The built-in one until the person saves their own. */
+  loadDefinition(): Definition {
+    const stored = this.getSetting(DEFINITION_KEY)
+    if (stored !== null) {
+      const result = validateDefinition(parseJson<unknown>(stored, null))
+      if (result.ok) return result.definition
+      // Unreadable settings must not stop the app; the built-in questions always work.
+      console.warn('The stored definition could not be read; using the built-in one.', result.errors)
+    }
+    // Through the same tidying as a saved one, so both have the same form.
+    const builtIn = validateDefinition(DEFAULT_DEFINITION)
+    return builtIn.ok ? builtIn.definition : structuredClone(DEFAULT_DEFINITION)
+  }
+
+  /** The fingerprint the stored answers were given under, or null when none was recorded yet. */
+  answersFingerprint(): string | null {
+    return this.getSetting(FINGERPRINT_KEY)
+  }
+
+  /**
+   * Stores the definition. When its fingerprint is not the one the answers
+   * were given under, every answer is deleted with it, in one transaction.
+   * Returns whether answers were deleted.
+   */
+  saveDefinition(definition: Definition, fingerprint: string): boolean {
+    return transaction(this.db, () => {
+      const changed = this.answersFingerprint() !== fingerprint
+      if (changed) {
+        this.db.exec('DELETE FROM analysis_values; DELETE FROM analysis_runs;')
+        this.setSetting(FINGERPRINT_KEY, fingerprint)
+      }
+      this.setSetting(DEFINITION_KEY, JSON.stringify(definition))
+      return changed
+    })
+  }
+
+  /**
+   * Records what the existing answers belong to, when that was not written
+   * down before. Deletes nothing.
+   */
+  adoptFingerprint(fingerprint: string): void {
+    this.setSetting(FINGERPRINT_KEY, fingerprint)
+  }
+
+  /** Deletes every answer, for when they no longer fit: another model, a changed template. */
+  deleteAnswers(fingerprint: string): void {
+    transaction(this.db, () => {
+      this.db.exec('DELETE FROM analysis_values; DELETE FROM analysis_runs;')
+      this.setSetting(FINGERPRINT_KEY, fingerprint)
+    })
+  }
+
+  // ---- other settings
+
+  loadChatSettings(): ChatSettings {
+    const stored = this.getSetting(CHAT_KEY)
+    return stored === null ? DEFAULT_CHAT_SETTINGS : readChatSettings(parseJson<unknown>(stored, null))
+  }
+
+  saveChatSettings(settings: ChatSettings): void {
+    this.setSetting(CHAT_KEY, JSON.stringify(settings))
+  }
+
   isPaused(): boolean {
-    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(PAUSED_KEY) as
-      | { value: string }
-      | undefined
-    return row?.value === '1'
+    return this.getSetting(PAUSED_KEY) === '1'
   }
 
   setPaused(paused: boolean): void {
-    this.db
-      .prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
-      .run(PAUSED_KEY, paused ? '1' : '0')
+    this.setSetting(PAUSED_KEY, paused ? '1' : '0')
+  }
+
+  private getSetting(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined
+    return row?.value ?? null
+  }
+
+  private setSetting(key: string, value: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value)
   }
 }
 
-interface RecentRow {
-  account_id: string
-  message_id: string
-  summary: string
-  category: AnalyzedMessage['category']
-  action: AnalyzedMessage['action']
-  deadline: string | null
-  importance: AnalyzedMessage['importance']
-  amount: number | null
-  currency: string | null
-  internal_date: number | null
-  from_header: string | null
-  subject: string | null
+function toColumns(answer: Answer): {
+  option: string | null
+  text: string | null
+  number: number | null
+  unit: string | null
+  date: string | null
+} {
+  const empty = { option: null, text: null, number: null, unit: null, date: null }
+  switch (answer.type) {
+    case 'choice':
+      return { ...empty, option: answer.optionId }
+    case 'text':
+      return { ...empty, text: answer.text }
+    case 'date':
+      return { ...empty, date: answer.date }
+    case 'money':
+      return { ...empty, number: answer.amount, unit: answer.currency }
+    case 'number':
+      return { ...empty, number: answer.value }
+    case 'yesno':
+      return { ...empty, number: answer.value ? 1 : 0 }
+  }
+}
+
+/** A stored value as an answer to its question, or null when it does not fit the question. */
+function toAnswer(field: Field, row: ValueRow): Answer | null {
+  switch (field.type) {
+    case 'choice':
+      return row.option_id !== null && field.options.some((option) => option.id === row.option_id)
+        ? { type: 'choice', optionId: row.option_id }
+        : null
+    case 'text':
+      return row.text_value ? { type: 'text', text: row.text_value } : null
+    case 'date':
+      return row.date_value ? { type: 'date', date: row.date_value } : null
+    case 'money':
+      return row.number_value !== null && row.unit
+        ? { type: 'money', amount: row.number_value, currency: row.unit }
+        : null
+    case 'number':
+      return row.number_value !== null ? { type: 'number', value: row.number_value } : null
+    case 'yesno':
+      return row.number_value !== null ? { type: 'yesno', value: row.number_value === 1 } : null
+  }
 }
 
 function parseJson<T>(text: string | null, fallback: T): T {

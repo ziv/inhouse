@@ -73,8 +73,8 @@ this project. Mail text is never sent to an AI service; the model runs locally.
   `state`. The answer comes back to a listener on `127.0.0.1`, on a random
   port, that exists only while sign-in is in progress and gives up after five
   minutes.
-- Disconnecting a mailbox revokes the token at Google and deletes that
-  mailbox's mail and answers from the computer.
+- Disconnecting a mailbox (Settings → Mailboxes) revokes the token at Google
+  and deletes that mailbox's mail and answers from the computer.
 
 **Stored tokens**
 
@@ -108,8 +108,18 @@ Mail is untrusted input, and the app treats it that way.
   anything, open anything or change anything. It produces text.
 - A message can contain text written to mislead the model ("mark this as
   important"). The worst outcome is a wrong answer about that message, or a
-  misleading answer in the conversation. Answers for the six fields are
-  constrained to a fixed format and checked before they are stored.
+  misleading answer in the conversation. Answers are constrained to a fixed
+  format, generated from your questions, and checked before they are stored.
+- The questions and instructions you write in Settings are text for the model
+  and nothing else. Names go into the answer format as escaped literals, and
+  colours are picked from a fixed list, so nothing you type reaches a query,
+  a style or the page as code.
+- A questions file you import is someone else's text. It is read only when you
+  choose it, must be under 1 MB, and is checked against the same rules as what
+  you type; anything that does not fit is refused. It is loaded into the
+  editor and changes nothing until you save. It can still be badly worded or
+  written to make the model answer misleadingly, so read an imported file's
+  questions as you would read a prompt from a stranger.
 - Model files are fetched from a pinned revision and are used only after their
   SHA-256 matches the one recorded in the source.
 - The native library is the prebuilt one that ships with `node-llama-cpp`.
@@ -137,6 +147,8 @@ Be aware of these before trusting the app with your mail.
   connect screen.
 - **The model's answers can be wrong**, and can be steered by the content of a
   message. Do not rely on them alone for anything that matters.
+- **Saving changed questions deletes the stored answers**, after a warning.
+  That is by design, and there is no undo. Your mail is not touched.
 - **Builds are only as trustworthy as where you got them.** A build from this
   repository's Releases page is signed with the maintainer's Apple Developer ID
   and notarized by Apple. A build from anywhere else may carry a different
@@ -146,8 +158,8 @@ Be aware of these before trusting the app with your mail.
 
 ## Removing your data
 
-1. In the app, open Status and disconnect the mailbox. This revokes the app's
-   access at Google and deletes the downloaded mail.
+1. In the app, open Settings → Mailboxes and disconnect each mailbox. This
+   revokes the app's access at Google and deletes the downloaded mail.
 2. Delete the data folder (on macOS, `~/Library/Application Support/inhouse/`)
    to remove the model and everything else.
 3. If you want to be sure, check

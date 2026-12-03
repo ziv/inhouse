@@ -1,33 +1,25 @@
 import { For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import type { AnalysisStatus, AnalyzedMessage } from '../../shared/analysis'
+import type { Definition } from '../../shared/schema'
 import {
   DOWNLOAD_RATE_PER_MINUTE,
   type Account,
   type InstalledModel,
   type SyncStatus
 } from '../../shared/types'
-import {
-  ACTION_LABELS,
-  CATEGORY_LABELS,
-  formatBytes,
-  formatCount,
-  formatDay,
-  formatMoney,
-  formatTimeLeft,
-  RANGE_SUMMARIES,
-  senderName
-} from './format'
+import { AnswerMarks, AnswerTexts, fieldsById } from './Answers'
+import { formatBytes, formatCount, formatTimeLeft, RANGE_SUMMARIES, senderName } from './format'
 import { ChipIcon, InboxIcon, ListIcon, MailIcon } from './icons'
 
-/** Home screen once setup is complete: what is connected and how the mail download is going. */
+/** What is connected and how the download and the analysis of the mail are going. */
 export function Dashboard(props: {
   accounts: Account[]
   model: InstalledModel
   syncs: SyncStatus[]
   analysis: AnalysisStatus
   recent: AnalyzedMessage[]
-  onDisconnect: (account: Account) => void
+  definition: Definition
   onPause: (accountId: string) => void
   onResume: (accountId: string) => void
   onPauseAnalysis: () => void
@@ -36,11 +28,33 @@ export function Dashboard(props: {
   const syncFor = (account: Account) =>
     props.syncs.find((status) => status.accountId === account.id)
 
+  /** The counted questions that have any answers yet, each with its values, most common first. */
+  const tallies = (): { name: string; values: { name: string; count: number }[] }[] =>
+    fieldsById(props.definition, props.definition.display.tallies).flatMap((field) => {
+      if (field.type !== 'choice') return []
+      const values = (props.analysis.tallies[field.id] ?? []).flatMap((entry) => {
+        const option = field.options.find((candidate) => candidate.id === entry.optionId)
+        return option ? [{ name: option.name, count: entry.count }] : []
+      })
+      return values.length > 0 ? [{ name: field.name, values }] : []
+    })
+
   return (
     <main class="home">
       <header class="home__header">
         <h1>Inhouse</h1>
       </header>
+
+      <Show when={props.analysis.notice}>
+        {(notice) => (
+          <p class="notice" role="status">
+            {notice()}{' '}
+            <button class="link" onClick={() => void window.inhouse.dismissAnalysisNotice()}>
+              Dismiss
+            </button>
+          </p>
+        )}
+      </Show>
 
       <ul class="rows">
         <For each={props.accounts}>
@@ -55,9 +69,6 @@ export function Dashboard(props: {
                   <strong>{account.email}</strong>
                   <span>Read-only access</span>
                 </span>
-                <button class="button button--quiet" onClick={() => props.onDisconnect(account)}>
-                  Disconnect
-                </button>
               </li>
 
               <Show when={syncFor(account)}>
@@ -97,22 +108,27 @@ export function Dashboard(props: {
         />
       </ul>
 
-      <Show when={props.analysis.categories.length > 0}>
-        <ul class="tally" aria-label="Messages by category">
-          <For each={props.analysis.categories}>
-            {(entry) => (
-              <li class="tally__item">
-                {CATEGORY_LABELS[entry.category]} <strong>{formatCount(entry.count)}</strong>
-              </li>
-            )}
-          </For>
-        </ul>
-      </Show>
+      <For each={tallies()}>
+        {(tally) => (
+          <ul class="tally" aria-label={`Messages by ${tally.name}`}>
+            <li class="tally__name">{tally.name}</li>
+            <For each={tally.values}>
+              {(entry) => (
+                <li class="tally__item" dir="auto">
+                  {entry.name} <strong>{formatCount(entry.count)}</strong>
+                </li>
+              )}
+            </For>
+          </ul>
+        )}
+      </For>
 
       <Show when={props.recent.length > 0}>
         <h2 class="home__section">Latest results</h2>
         <ul class="results">
-          <For each={props.recent}>{(message) => <Result message={message} />}</For>
+          <For each={props.recent}>
+            {(message) => <Result message={message} definition={props.definition} />}
+          </For>
         </ul>
       </Show>
     </main>
@@ -120,31 +136,14 @@ export function Dashboard(props: {
 }
 
 /** One analyzed message: what the model made of it, above where it came from. */
-function Result(props: { message: AnalyzedMessage }) {
-  const action = () => ACTION_LABELS[props.message.action]
+function Result(props: { message: AnalyzedMessage; definition: Definition }) {
+  const shown = () => fieldsById(props.definition, props.definition.display.listChips)
+  const summary = () =>
+    fieldsById(props.definition, [props.definition.display.listSummary ?? ''])
   return (
     <li class="result">
-      <div class="result__tags">
-        <span class="chip">{CATEGORY_LABELS[props.message.category]}</span>
-        <Show when={action()}>
-          <span class="chip chip--action">{action()}</span>
-        </Show>
-        <Show when={props.message.importance === 'high'}>
-          <span class="chip chip--important">Important</span>
-        </Show>
-        <Show when={props.message.deadline}>
-          {(deadline) => <span class="result__fact">by {formatDay(deadline())}</span>}
-        </Show>
-        <Show when={props.message.amount !== null && props.message.currency}>
-          {(currency) => (
-            <span class="result__fact">{formatMoney(props.message.amount ?? 0, currency())}</span>
-          )}
-        </Show>
-      </div>
-      {/* Mail is as often in Hebrew as in English; let each line pick its own direction. */}
-      <p class="result__summary" dir="auto">
-        {props.message.summary}
-      </p>
+      <AnswerMarks fields={shown()} answers={props.message.answers} />
+      <AnswerTexts fields={summary()} answers={props.message.answers} />
       <p class="result__source" dir="auto">
         {props.message.subject ?? '(no subject)'} · {senderName(props.message.from)}
       </p>

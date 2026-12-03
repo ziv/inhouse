@@ -1,8 +1,8 @@
-// Turns a stored message into what the model reads. Pure functions, no
-// Electron and no model, so the wording can be tested on its own.
+import type { InputSettings, TextField } from '../../shared/schema'
 
-/** Bump whenever the questions, the wording or the input change, so old answers are redone. */
-export const PROMPT_VERSION = 1
+// Turns a stored message into what the model reads about it. Pure functions,
+// no Electron and no model, so the wording can be tested on its own. What the
+// model is asked comes from the definition (see compile.ts).
 
 /** The stored fields of a message that the prompt is built from. */
 export interface MessageForAnalysis {
@@ -30,44 +30,33 @@ export interface Prompt {
 }
 
 /** The body is cut to this before it is counted in tokens, only to bound the work. */
-const MAX_BODY_CHARS = 6000
+const MAX_BODY_CHARS = 12000
 const MAX_HEADER_CHARS = 200
 
-const SYSTEM_PROMPT = `You sort one email for the owner of a mailbox. Judge only from the email shown and answer in exactly this form:
-
-summary: one short sentence saying what the email is about and what it wants from the owner. Do not start with "This email" or "The email".
-category: one of
-  personal - from a person, about private life, family or friends
-  work - from a person, about a job, clients, colleagues or studies
-  transaction - a receipt, order, shipping, booking or payment confirmation
-  bill - a request to pay: an invoice, a bill or a payment reminder
-  account - a security alert, sign-in code, password or account notice from a service
-  newsletter - articles or updates the owner subscribed to
-  promotion - marketing, offers and sales
-  social - a notification from a social network or a community
-  other - none of the above
-action: what the owner has to do
-  reply - a person is waiting for an answer
-  do - something else is required: pay, sign, confirm, book or fill in
-  read - the owner would want to read it: news from a person, a security alert, an issue of a newsletter
-  none - nothing to do and no need to read: ads, receipts, shipping updates, sign-in codes, routine notifications
-deadline: the date the owner must act by, as YYYY-MM-DD, only if the email gives one. For a weekday or "tomorrow", take the date from the Calendar line. Otherwise none.
-amount: the total sum of money the email is about, as a number and a three-letter currency code such as 120.50 ILS or 30 USD. Otherwise none.
-importance: high if missing it has a real cost or a person close to the owner is waiting; low for bulk mail that can be ignored; otherwise normal.`
-
 /** Why a message is recorded without asking the model, or null when it should be asked. */
-export function skipReason(message: MessageForAnalysis): string | null {
+export function skipReason(message: MessageForAnalysis, skip: InputSettings['skip']): string | null {
   const labels = new Set(message.labelIds)
   // Mail the owner wrote is kept for working out what has been answered, not sorted.
-  if (labels.has('DRAFT')) return 'draft'
-  if (labels.has('SENT') && !labels.has('INBOX')) return 'sent'
-  if (labels.has('CHAT')) return 'chat'
+  if (skip.drafts && labels.has('DRAFT')) return 'draft'
+  if (skip.sent && labels.has('SENT') && !labels.has('INBOX')) return 'sent'
+  if (skip.chats && labels.has('CHAT')) return 'chat'
   return null
 }
 
-export function buildPrompt(message: MessageForAnalysis, ownerEmail: string): Prompt {
+const LANGUAGE_NAMES = { english: 'English', hebrew: 'Hebrew' } as const
+
+/**
+ * The lines about the message itself and its cleaned text. `textFields` are the
+ * free-text questions, each of which is told which language to answer in.
+ */
+export function describeMessage(
+  message: MessageForAnalysis,
+  ownerEmail: string,
+  input: InputSettings,
+  textFields: readonly TextField[]
+): { head: string; body: string } {
   const body = messageText(message)
-  const language = isMostlyHebrew(`${message.subject ?? ''}\n${body.slice(0, 1500)}`)
+  const detected = isMostlyHebrew(`${message.subject ?? ''}\n${body.slice(0, 1500)}`)
     ? 'Hebrew'
     : 'English'
 
@@ -80,37 +69,42 @@ export function buildPrompt(message: MessageForAnalysis, ownerEmail: string): Pr
   if (message.to) lines.push(`To: ${clip(message.to)}`)
   if (message.cc) lines.push(`Cc: ${clip(message.cc)}`)
   lines.push(`Subject: ${clip(message.subject ?? '(none)')}`)
-  const notes = signals(message)
+  const notes = signals(message, input.hints)
   if (notes.length > 0) lines.push(`Notes: ${notes.join('; ')}`)
-  lines.push(`Write the summary in ${language}.`)
+  for (const field of textFields) {
+    const language = field.language === 'match' ? detected : LANGUAGE_NAMES[field.language]
+    lines.push(`Write the ${field.name} in ${language}.`)
+  }
 
-  return { system: SYSTEM_PROMPT, head: lines.join('\n'), body: body || '(no text)' }
+  return { head: lines.join('\n'), body: body || '(no text)' }
 }
 
 /** What is known about the message without reading it, offered to the model as hints. */
-function signals(message: MessageForAnalysis): string[] {
+function signals(message: MessageForAnalysis, hints: InputSettings['hints']): string[] {
   const header = (name: string): string | undefined =>
     message.headers.find((h) => h.name.toLowerCase() === name)?.value
   const notes: string[] = []
 
-  const precedence = header('precedence')?.toLowerCase()
-  if (
-    header('list-unsubscribe') ||
-    header('list-id') ||
-    precedence === 'bulk' ||
-    precedence === 'list'
-  ) {
-    notes.push('sent in bulk to a mailing list')
-  } else if ((header('auto-submitted') ?? 'no').toLowerCase() !== 'no') {
-    notes.push('sent automatically')
+  if (hints.bulk) {
+    const precedence = header('precedence')?.toLowerCase()
+    if (
+      header('list-unsubscribe') ||
+      header('list-id') ||
+      precedence === 'bulk' ||
+      precedence === 'list'
+    ) {
+      notes.push('sent in bulk to a mailing list')
+    } else if ((header('auto-submitted') ?? 'no').toLowerCase() !== 'no') {
+      notes.push('sent automatically')
+    }
   }
 
   const tab = GMAIL_TABS.find(([label]) => message.labelIds.includes(label))
-  if (tab) notes.push(`Gmail filed it under ${tab[1]}`)
-  if (message.labelIds.includes('STARRED')) notes.push('starred by the owner')
+  if (hints.gmailTab && tab) notes.push(`Gmail filed it under ${tab[1]}`)
+  if (hints.starred && message.labelIds.includes('STARRED')) notes.push('starred by the owner')
 
   const files = message.attachments.map((a) => a.filename).filter(Boolean)
-  if (files.length > 0) {
+  if (hints.attachments && files.length > 0) {
     const shown = files.slice(0, 3).map((name) => clip(name, 60))
     const more = files.length > shown.length ? ` and ${files.length - shown.length} more` : ''
     notes.push(`attached: ${shown.join(', ')}${more}`)

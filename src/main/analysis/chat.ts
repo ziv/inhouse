@@ -1,4 +1,6 @@
+import type { ChatSettings } from '../../shared/analysis'
 import type { ChatTurn, MailDetail, MailListItem } from '../../shared/mail'
+import { answerText, type Definition, type Field } from '../../shared/schema'
 import type { MailTotals } from '../mail/browse'
 import { messageText } from './prompt'
 
@@ -19,23 +21,45 @@ export interface ChatPrompt {
   /** The message open on screen, in full, when there is one. */
   open: string | null
   question: string
+  /** Tokens of message lines to read, of the open message, and of the answer at most. */
+  rowsTokens: number
+  openTokens: number
+  answerTokens: number
 }
 
 /** Earlier turns beyond this many are dropped; each costs reading time again. */
 const MAX_HISTORY_TURNS = 6
 const MAX_TURN_CHARS = 1200
 
-const SYSTEM_PROMPT = `You answer questions about the email of a mailbox owner.
+/** The questions whose answers the conversation is given, in the order the person chose. */
+function chatFields(definition: Definition): Field[] {
+  return definition.display.chat.flatMap((id) => {
+    const field = definition.fields.find((candidate) => candidate.id === id)
+    return field?.enabled ? [field] : []
+  })
+}
 
-You are given the messages that are on the owner's screen, one per line, newest first:
-date | sender | category, what it asks for | due date | amount | subject - summary
-
-Rules:
-- Answer only from these lines and from the open message, if one is shown. If they do not contain the answer, say so plainly.
-- For "how many" and "how much", use the totals you are given. Do not add numbers up yourself.
-- When you point to a message, name its sender and date.
-- Be brief. Answer in the language of the question.
-- Write plain text. No Markdown: no asterisks, no headings.`
+/**
+ * What the chat model is told: the person's own instructions, then how the
+ * lines it is given are laid out, which follows from the definition.
+ */
+export function chatSystemPrompt(definition: Definition, settings: ChatSettings): string {
+  const fields = chatFields(definition)
+  const about = fields.find((field) => field.type === 'text')
+  const marks = fields.filter((field) => field !== about).map((field) => field.name)
+  const layout = [
+    'date',
+    'sender',
+    ...(marks.length > 0 ? [`what was noted about it (${marks.join(', ')})`] : []),
+    about ? `subject - ${about.name}` : 'subject - preview'
+  ]
+  return [
+    settings.instructions,
+    '',
+    "You are given the messages that are on the owner's screen, one per line, newest first:",
+    layout.join(' | ')
+  ].join('\n')
+}
 
 export function buildChatPrompt(input: {
   question: string
@@ -44,18 +68,24 @@ export function buildChatPrompt(input: {
   totals: MailTotals
   open: MailDetail | null
   now: Date
+  definition: Definition
+  settings: ChatSettings
 }): ChatPrompt {
+  const fields = chatFields(input.definition)
   return {
-    system: SYSTEM_PROMPT,
+    system: chatSystemPrompt(input.definition, input.settings),
     history: input.history.slice(-MAX_HISTORY_TURNS).map((turn) => ({
       role: turn.role,
       text: turn.text.slice(0, MAX_TURN_CHARS)
     })),
-    facts: describeFacts(input.totals, input.now),
+    facts: describeFacts(input.totals, input.definition, input.now),
     matching: input.totals.matching,
-    rows: input.items.map(describeRow),
+    rows: input.items.map((item) => describeRow(item, fields)),
     open: input.open ? describeOpen(input.open) : null,
-    question: input.question.trim()
+    question: input.question.trim(),
+    rowsTokens: input.settings.rowsTokens,
+    openTokens: input.settings.openTokens,
+    answerTokens: input.settings.answerTokens
   }
 }
 
@@ -66,41 +96,63 @@ function isoDay(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-function describeFacts(totals: MailTotals, now: Date): string {
+function describeFacts(totals: MailTotals, definition: Definition, now: Date): string {
   const lines = [`Today is ${WEEKDAYS[now.getDay()]}, ${isoDay(now)}.`]
-  if (totals.categories.length > 0) {
-    lines.push(
-      `Totals by category: ${totals.categories.map((c) => `${c.category} ${c.count}`).join(', ')}.`
-    )
+  const field = (id: string): Field | undefined =>
+    definition.fields.find((candidate) => candidate.id === id)
+
+  for (const counted of totals.counts) {
+    const of = field(counted.fieldId)
+    if (!of) continue
+    const parts = counted.values.map(({ value, count }) => {
+      const name =
+        of.type === 'choice'
+          ? (of.options.find((option) => option.id === value)?.name ?? value)
+          : value
+      return `${name} ${count}`
+    })
+    lines.push(`Totals by ${of.name}: ${parts.join(', ')}.`)
   }
-  if (totals.amounts.length > 0) {
-    const sums = totals.amounts.map(
+  for (const summed of totals.sums) {
+    const of = field(summed.fieldId)
+    if (!of) continue
+    const parts = summed.sums.map(
       (a) => `${round(a.sum)} ${a.currency} in ${a.count} ${a.count === 1 ? 'message' : 'messages'}`
     )
-    lines.push(`Totals of the amounts mentioned: ${sums.join('; ')}.`)
+    lines.push(`Totals of ${of.name}: ${parts.join('; ')}.`)
   }
   return lines.join('\n')
 }
 
 const round = (value: number): number => Math.round(value * 100) / 100
 
-/** One message as one line. Parts that are empty are left out to save reading time. */
-export function describeRow(item: MailListItem): string {
+/**
+ * One message as one line. Parts that are empty, and answers the person marked
+ * as nothing to see, are left out to save reading time.
+ */
+export function describeRow(item: MailListItem, fields: readonly Field[]): string {
   const parts = [
     item.receivedAt === null ? 'unknown date' : isoDay(new Date(item.receivedAt)),
     item.sent ? 'sent by the owner' : senderName(item.from)
   ]
-  const analysis = item.analysis
-  if (analysis) {
-    parts.push(analysis.action === 'none' ? analysis.category : `${analysis.category}, ${analysis.action}`)
-    if (analysis.deadline) parts.push(`due ${analysis.deadline}`)
-    if (analysis.amount !== null && analysis.currency) {
-      parts.push(`${analysis.amount} ${analysis.currency}`)
+  const answers = item.answers ?? {}
+  const about = fields.find((field) => field.type === 'text')
+  const marks: string[] = []
+  for (const field of fields) {
+    const answer = answers[field.id]
+    if (!answer || field === about) continue
+    if (answer.type === 'choice' && field.type === 'choice') {
+      const option = field.options.find((candidate) => candidate.id === answer.optionId)
+      if (!option || option.quiet) continue
     }
+    marks.push(`${field.name}: ${flat(answerText(field, answer), 220)}`)
   }
+  if (marks.length > 0) parts.push(marks.join(', '))
+
   const subject = flat(item.subject ?? '(no subject)', 120)
-  const about = flat(analysis?.summary ?? item.snippet, 220)
-  parts.push(about ? `${subject} - ${about}` : subject)
+  const summary = about ? answers[about.id] : undefined
+  const text = flat(summary?.type === 'text' ? summary.text : item.snippet, 220)
+  parts.push(text ? `${subject} - ${text}` : subject)
   return parts.join(' | ')
 }
 

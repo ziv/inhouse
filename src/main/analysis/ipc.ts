@@ -1,135 +1,107 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
-import type { AnalysisStatus, AnalyzedMessage } from '../../shared/analysis'
+import { writeFileSync } from 'node:fs'
+import { BrowserWindow, dialog, ipcMain } from 'electron'
+import {
+  readChatSettings,
+  type AnalysisStatus,
+  type AnalyzedMessage,
+  type ChatSettings,
+  type ExportResult,
+  type ImportResult,
+  type SaveDefinitionResult,
+  type TryEvent
+} from '../../shared/analysis'
+import { validateDefinition, type Definition } from '../../shared/schema'
 import { IPC } from '../../shared/types'
-import { listAccounts } from '../accounts/store'
-import { appDatabase } from '../db/app'
-import { holdModel } from './model'
-import { PROMPT_VERSION } from './prompt'
-import { runAnalysis } from './queue'
-import { AnalysisStore } from './store'
+import { definitionFile, readDefinitionFile } from './definition-file'
+import {
+  cancelTry,
+  currentDefinition,
+  dismissNotice,
+  pauseAnalysis,
+  resumeAnalysis,
+  saveDefinition,
+  status,
+  store,
+  tryDefinition
+} from './runner'
 
-/** At most this often, the window is told about progress. */
-const PROGRESS_INTERVAL_MS = 250
-/** While mail is arriving, how often to check whether analysis should be started. */
-const WAKE_INTERVAL_MS = 30_000
-/** The speed shown is the average over this many of the latest messages. */
-const SPEED_WINDOW = 30
+export { checkAnswersAtStartup, mailArrived, modelChanged, startAnalysis } from './runner'
+
 const RECENT_LIMIT = 30
-
-let analysisStore: AnalysisStore | null = null
-
-function store(): AnalysisStore {
-  analysisStore ??= new AnalysisStore(appDatabase())
-  return analysisStore
-}
-
-/** The run in flight, if any. Aborting it is how analysis is paused. */
-let running: AbortController | null = null
-/** Why the last run stopped by itself. */
-let lastError: string | null = null
-/** How long the model took on the latest messages, in ms. */
-const timings: number[] = []
-
-function status(): AnalysisStatus {
-  const average =
-    timings.length > 0 ? timings.reduce((sum, ms) => sum + ms, 0) / timings.length / 1000 : null
-  return {
-    running: running !== null,
-    paused: store().isPaused(),
-    error: lastError,
-    ...store().tally(PROMPT_VERSION),
-    secondsPerMessage: average
-  }
-}
-
-function broadcast(): void {
-  const current = status()
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed()) window.webContents.send(IPC.analysisProgress, current)
-  }
-}
-
-/** Starts working through unanalyzed mail in the background, if there is any. Returns at once. */
-export function startAnalysis(): void {
-  if (running || store().isPaused()) return
-  if (store().pendingIds(PROMPT_VERSION, 1).length === 0) return
-  const model = holdModel()
-  if (!model) return
-
-  const controller = new AbortController()
-  running = controller
-  lastError = null
-  timings.length = 0
-
-  let lastBroadcast = 0
-  const onProgress = (modelMs: number | null): void => {
-    if (modelMs !== null) {
-      timings.push(modelMs)
-      if (timings.length > SPEED_WINDOW) timings.shift()
-    }
-    const now = Date.now()
-    if (now - lastBroadcast < PROGRESS_INTERVAL_MS) return
-    lastBroadcast = now
-    broadcast()
-  }
-
-  void runAnalysis({
-    store: store(),
-    modelId: model.modelId,
-    ask: (prompt, signal) => model.engine.ask(prompt, signal),
-    ownerEmail: (accountId) =>
-      listAccounts().find((account) => account.id === accountId)?.email ?? null,
-    signal: controller.signal,
-    onProgress
-  })
-    .catch((err: unknown) => {
-      // Aborting is how pausing stops the run; not a failure.
-      if (controller.signal.aborted) return
-      console.error('Mail analysis stopped:', err)
-      lastError = err instanceof Error ? err.message : 'Something went wrong.'
-    })
-    .finally(() => {
-      model.release()
-      if (running === controller) running = null
-      broadcast()
-    })
-
-  broadcast()
-}
-
-let lastWake = 0
-
-/**
- * Tells analysis that mail has been downloaded. Called often while a download
- * runs, so unless `now` is set it only looks every so often.
- */
-export function mailArrived(now = false): void {
-  if (running) return
-  const time = Date.now()
-  if (!now && time - lastWake < WAKE_INTERVAL_MS) return
-  lastWake = time
-  startAnalysis()
-}
 
 export function registerAnalysisIpcHandlers(): void {
   ipcMain.handle(IPC.getAnalysisStatus, (): AnalysisStatus => status())
 
   ipcMain.handle(IPC.getRecentAnalyses, (): AnalyzedMessage[] =>
-    store().recent(PROMPT_VERSION, RECENT_LIMIT)
+    store().recent(RECENT_LIMIT, currentDefinition())
   )
 
-  ipcMain.handle(IPC.pauseAnalysis, (): void => {
-    store().setPaused(true)
-    running?.abort()
-    broadcast()
+  ipcMain.handle(IPC.pauseAnalysis, (): void => pauseAnalysis())
+  ipcMain.handle(IPC.resumeAnalysis, (): void => resumeAnalysis())
+  ipcMain.handle(IPC.dismissAnalysisNotice, (): void => dismissNotice())
+
+  ipcMain.handle(IPC.getDefinition, (): Definition => currentDefinition())
+
+  ipcMain.handle(
+    IPC.saveDefinition,
+    (_event, draft: unknown, confirmDelete: unknown): SaveDefinitionResult =>
+      saveDefinition(draft, confirmDelete === true)
+  )
+
+  ipcMain.handle(IPC.tryDefinition, (event, draft: unknown): number => {
+    const target = event.sender
+    return tryDefinition(draft, (result: TryEvent) => {
+      if (!target.isDestroyed()) target.send(IPC.tryEvent, result)
+    })
   })
 
-  ipcMain.handle(IPC.resumeAnalysis, (): void => {
-    store().setPaused(false)
-    lastError = null
-    startAnalysis()
-    broadcast()
+  ipcMain.handle(IPC.cancelTry, (): void => cancelTry())
+
+  ipcMain.handle(IPC.exportDefinition, async (event, draft: unknown): Promise<ExportResult> => {
+    const result = validateDefinition(draft)
+    if (!result.ok) {
+      return { ok: false, message: result.errors[0]?.message ?? 'The questions are not valid.' }
+    }
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Export questions',
+      defaultPath: 'inhouse-questions.json',
+      filters: [{ name: 'Inhouse questions', extensions: ['json'] }]
+    }
+    const chosen = window
+      ? await dialog.showSaveDialog(window, options)
+      : await dialog.showSaveDialog(options)
+    if (chosen.canceled || !chosen.filePath) return { ok: false, message: null }
+    try {
+      writeFileSync(chosen.filePath, definitionFile(result.definition))
+      return { ok: true, path: chosen.filePath }
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Could not write the file.' }
+    }
   })
 
-  app.on('before-quit', () => running?.abort())
+  // Reads a file into a definition for the editor. Nothing is saved or asked
+  // until the person saves it there, with the same warning as any other change.
+  ipcMain.handle(IPC.importDefinition, async (event): Promise<ImportResult> => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Import questions',
+      properties: ['openFile' as const],
+      filters: [{ name: 'Inhouse questions', extensions: ['json'] }]
+    }
+    const chosen = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options)
+    const path = chosen.filePaths[0]
+    if (chosen.canceled || !path) return { ok: false, message: null, errors: [] }
+    return readDefinitionFile(path)
+  })
+
+  ipcMain.handle(IPC.getChatSettings, (): ChatSettings => store().loadChatSettings())
+
+  ipcMain.handle(IPC.saveChatSettings, (_event, raw: unknown): ChatSettings => {
+    const settings = readChatSettings(raw)
+    store().saveChatSettings(settings)
+    return settings
+  })
 }

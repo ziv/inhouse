@@ -1,4 +1,12 @@
-import type { AnalysisStatus, AnalyzedMessage } from './analysis'
+import type {
+  AnalysisStatus,
+  AnalyzedMessage,
+  ChatSettings,
+  ExportResult,
+  ImportResult,
+  SaveDefinitionResult,
+  TryEvent
+} from './analysis'
 import type {
   ChatEvent,
   ChatRequest,
@@ -7,6 +15,7 @@ import type {
   MailFilter,
   MailPage
 } from './mail'
+import type { Definition } from './schema'
 
 export type ProviderId = 'gmail'
 
@@ -101,6 +110,26 @@ export interface InstalledModel {
   sizeBytes: number
 }
 
+/** A model from the built-in list, whether or not it suits this computer or is downloaded. */
+export interface LibraryModel extends ModelOption {
+  /** Downloaded and verified. */
+  installed: boolean
+  /** The one the app uses. */
+  active: boolean
+}
+
+export interface ModelLibrary {
+  hardware: HardwareSummary
+  models: LibraryModel[]
+}
+
+export type UseModelResult =
+  | { ok: true; model: InstalledModel }
+  /** `needs_confirmation`: switching deletes answers and the call did not say that is understood. */
+  | { ok: false; reason: 'needs_confirmation' | 'not_installed'; message: string }
+
+export type DeleteModelResult = { ok: true } | { ok: false; message: string }
+
 export interface DownloadProgress {
   modelId: string
   phase: 'downloading' | 'verifying'
@@ -171,8 +200,17 @@ export interface InhouseApi {
   getInstalledModel(): Promise<InstalledModel | null>
   /** Inspects the hardware and returns the models that suit it. */
   getModelRecommendations(): Promise<ModelRecommendations>
-  /** Downloads and verifies a model from the built-in list. Resumes an unfinished download. */
+  /**
+   * Downloads and verifies a model from the built-in list. Resumes an unfinished
+   * download. The model is put to use only when none was in use before.
+   */
   downloadModel(id: string): Promise<DownloadResult>
+  /** Every model in the built-in list. */
+  listModels(): Promise<ModelLibrary>
+  /** Switches to a downloaded model. Deletes every answer the other model gave. */
+  useModel(id: string, confirmDelete: boolean): Promise<UseModelResult>
+  /** Deletes the file of a model that is not in use. */
+  deleteModel(id: string): Promise<DeleteModelResult>
   /** Pauses the running download. What was fetched so far is kept for next time. */
   cancelModelDownload(): Promise<void>
   /** Returns a function that stops listening. */
@@ -197,6 +235,31 @@ export interface InhouseApi {
   resumeAnalysis(): Promise<void>
   /** Returns a function that stops listening. */
   onAnalysisProgress(listener: (status: AnalysisStatus) => void): () => void
+  /** Clears the one-time notice in the analysis status. */
+  dismissAnalysisNotice(): Promise<void>
+
+  /** What the model is asked about every message. */
+  getDefinition(): Promise<Definition>
+  /**
+   * Saves a draft. When it alters what the model is asked, all answers are
+   * deleted, and the call is refused unless `confirmDelete` is true.
+   */
+  saveDefinition(draft: Definition, confirmDelete: boolean): Promise<SaveDefinitionResult>
+  /** Called whenever a definition has been saved. Returns a function that stops listening. */
+  onDefinitionChanged(listener: (definition: Definition) => void): () => void
+  /** Asks a draft's questions about a few recent messages. Results arrive through `onTryEvent`. */
+  tryDefinition(draft: Definition): Promise<number>
+  cancelTry(): Promise<void>
+  /** Returns a function that stops listening. */
+  onTryEvent(listener: (event: TryEvent) => void): () => void
+  /** Writes a draft to a file the person chooses. */
+  exportDefinition(draft: Definition): Promise<ExportResult>
+  /** Reads a definition from a file the person chooses. Saves nothing. */
+  importDefinition(): Promise<ImportResult>
+
+  getChatSettings(): Promise<ChatSettings>
+  /** Returns the settings as stored, with out-of-range values pulled back in. */
+  saveChatSettings(settings: ChatSettings): Promise<ChatSettings>
 
   /** A page of downloaded messages matching the filter, newest first. */
   listMail(filter: MailFilter, cursor: MailCursor | null): Promise<MailPage>
@@ -227,6 +290,9 @@ export const IPC = {
   downloadModel: 'models:download',
   cancelModelDownload: 'models:cancel-download',
   modelDownloadProgress: 'models:download-progress',
+  listModels: 'models:list',
+  useModel: 'models:use',
+  deleteModel: 'models:delete',
   getSyncStatuses: 'sync:statuses',
   startSync: 'sync:start',
   pauseSync: 'sync:pause',
@@ -237,6 +303,17 @@ export const IPC = {
   pauseAnalysis: 'analysis:pause',
   resumeAnalysis: 'analysis:resume',
   analysisProgress: 'analysis:progress',
+  dismissAnalysisNotice: 'analysis:dismiss-notice',
+  getDefinition: 'definition:get',
+  saveDefinition: 'definition:save',
+  definitionChanged: 'definition:changed',
+  tryDefinition: 'definition:try',
+  cancelTry: 'definition:cancel-try',
+  tryEvent: 'definition:try-event',
+  exportDefinition: 'definition:export',
+  importDefinition: 'definition:import',
+  getChatSettings: 'chat-settings:get',
+  saveChatSettings: 'chat-settings:save',
   listMail: 'mail:list',
   countMail: 'mail:count',
   getMail: 'mail:get',

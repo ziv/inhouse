@@ -1,4 +1,3 @@
-import type { MailAction, MailCategory, MailImportance } from '../../shared/analysis'
 import type { MailLabel } from '../../shared/mail'
 import type { SyncRange } from '../../shared/types'
 
@@ -21,6 +20,17 @@ export function formatTimeLeft(seconds: number): string {
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   return rest === 0 ? `about ${hours} h left` : `about ${hours} h ${rest} min left`
+}
+
+/** How long something takes, roughly: "about 40 min", "about 3 h 20 min". */
+export function formatDuration(seconds: number): string {
+  if (seconds < 90) return 'about a minute'
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `about ${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  if (hours >= 48) return `about ${Math.round(hours / 24)} days`
+  const rest = minutes % 60
+  return rest === 0 ? `about ${hours} h` : `about ${hours} h ${rest} min`
 }
 
 export function formatCount(value: number): string {
@@ -47,26 +57,6 @@ export const RANGE_SUMMARIES: Record<SyncRange, string> = {
   all: 'All mail'
 }
 
-export const CATEGORY_LABELS: Record<MailCategory, string> = {
-  personal: 'Personal',
-  work: 'Work',
-  transaction: 'Receipt',
-  bill: 'Bill',
-  account: 'Account',
-  newsletter: 'Newsletter',
-  promotion: 'Promotion',
-  social: 'Social',
-  other: 'Other'
-}
-
-/** What a message asks of its reader. Nothing is shown when it asks for nothing. */
-export const ACTION_LABELS: Record<MailAction, string | null> = {
-  reply: 'Reply',
-  do: 'To do',
-  read: 'Read',
-  none: null
-}
-
 export function formatMoney(amount: number, currency: string): string {
   try {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount)
@@ -82,12 +72,6 @@ export function formatDay(day: string): string {
   return Number.isNaN(date.getTime())
     ? day
     : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-export const IMPORTANCE_LABELS: Record<MailImportance, string> = {
-  high: 'Important',
-  normal: 'Normal',
-  low: 'Low'
 }
 
 /** Gmail's own marks, as offered for filtering. */

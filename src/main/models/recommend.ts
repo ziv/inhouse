@@ -23,13 +23,9 @@ export function recommendModels(
   hardware: HardwareSummary,
   catalog: readonly CatalogModel[]
 ): Recommendation {
-  // Memory is sold in round sizes but reported slightly under them.
-  const memoryGb = Math.round(hardware.memoryBytes / GIB)
+  const memoryGb = roundMemoryGb(hardware)
   const accelerated = accelerationTest(hardware, memoryGb)
-  // Any computer can fall back to the processor for the smallest models.
-  const fits = (model: CatalogModel): boolean =>
-    accelerated(model) ||
-    model.recommendedMemoryGb <= Math.min(memoryGb, CPU_ONLY_MEMORY_CAP_GB)
+  const fits = fitTest(hardware)
 
   const families = [...new Set(catalog.map((model) => model.family))]
   const models = families.flatMap((family) => {
@@ -55,6 +51,20 @@ export function recommendModels(
       ? 'These models will run on the processor, not the graphics card, so smaller ones are suggested to keep things fast.'
       : null
   }
+}
+
+/** Memory is sold in round sizes but reported slightly under them. */
+function roundMemoryGb(hardware: HardwareSummary): number {
+  return Math.round(hardware.memoryBytes / GIB)
+}
+
+/** Whether a model runs comfortably on this computer, for any model in the list. */
+export function fitTest(hardware: HardwareSummary): (model: CatalogModel) => boolean {
+  const memoryGb = roundMemoryGb(hardware)
+  const accelerated = accelerationTest(hardware, memoryGb)
+  // Any computer can fall back to the processor for the smallest models.
+  return (model) =>
+    accelerated(model) || model.recommendedMemoryGb <= Math.min(memoryGb, CPU_ONLY_MEMORY_CAP_GB)
 }
 
 /** Whether a model can run with graphics acceleration on this computer. */

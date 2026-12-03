@@ -1,43 +1,33 @@
-import { For } from 'solid-js'
+import { For, Show } from 'solid-js'
 import {
-  MAIL_CATEGORIES,
-  MAIL_IMPORTANCE,
-  type MailAction
-} from '../../../shared/analysis'
-import { MAIL_LABELS, type MailFilter, type MailLabel } from '../../../shared/mail'
-import {
-  CATEGORY_LABELS,
-  formatCount,
-  IMPORTANCE_LABELS,
-  LABEL_LABELS
-} from '../format'
-
-/** In the filter, mail that asks for nothing has to be nameable too. */
-const ACTION_FILTER_LABELS: Record<MailAction, string> = {
-  reply: 'Reply',
-  do: 'To do',
-  read: 'Read',
-  none: 'Nothing to do'
-}
-
-/** Mail that needs something first, mail that needs nothing last. */
-const ACTION_ORDER: readonly MailAction[] = ['reply', 'do', 'read', 'none']
+  MAIL_LABELS,
+  type FieldFilter,
+  type MailFilter,
+  type MailLabel
+} from '../../../shared/mail'
+import { enabledFields, type ChoiceField, type Definition, type Field } from '../../../shared/schema'
+import { formatCount, LABEL_LABELS } from '../format'
 
 const pressed = (on: boolean): 'true' | 'false' => (on ? 'true' : 'false')
 
 /** Whether the filter narrows anything at all. */
 export function isEmptyFilter(filter: MailFilter): boolean {
-  return Object.values(filter).every(
-    (value) => value === undefined || value === false || value === '' || (Array.isArray(value) && value.length === 0)
+  const { fields, ...rest } = filter
+  return (
+    Object.keys(fields ?? {}).length === 0 &&
+    Object.values(rest).every((value) => value === undefined || value === false || value === '')
   )
 }
 
 /**
  * Everything the list can be narrowed by: what is known from the mail itself
- * (words, sender, dates, Gmail's marks, attachments) and what the model found
- * (category, what it asks for, importance, a deadline, an amount).
+ * (words, sender, dates, Gmail's marks, attachments) and what the model
+ * answered. The second part is built from the questions being asked: a choice
+ * can be filtered by its values, a date, a sum or a number by whether there is
+ * one, and a yes-or-no question by yes.
  */
 export function Filters(props: {
+  definition: Definition
   filter: MailFilter
   /** Messages matching the filter, or null while it is being counted. */
   matching: number | null
@@ -46,17 +36,41 @@ export function Filters(props: {
 }) {
   const set = (changes: Partial<MailFilter>): void => props.onChange({ ...props.filter, ...changes })
 
-  /** Adds the value to a multiple-choice part of the filter, or removes it if it is there. */
-  const toggle = <K extends 'categories' | 'actions' | 'importance'>(
-    key: K,
-    value: NonNullable<MailFilter[K]>[number]
-  ): void => {
-    const current = (props.filter[key] ?? []) as string[]
-    const next = current.includes(value) ? current.filter((v) => v !== value) : [...current, value]
-    set({ [key]: next } as Partial<MailFilter>)
+  const condition = (fieldId: string): FieldFilter => props.filter.fields?.[fieldId] ?? {}
+
+  /** Replaces the condition on one question; an empty condition is removed. */
+  const setCondition = (fieldId: string, next: FieldFilter): void => {
+    const fields = { ...props.filter.fields }
+    const empty =
+      (next.anyOf?.length ?? 0) === 0 &&
+      [next.has, next.is, next.from, next.to, next.min, next.max].every((part) => part === undefined)
+    if (empty) delete fields[fieldId]
+    else fields[fieldId] = next
+    set({ fields: Object.keys(fields).length > 0 ? fields : undefined })
   }
-  const chosen = (key: 'categories' | 'actions' | 'importance', value: string): boolean =>
-    ((props.filter[key] ?? []) as string[]).includes(value)
+
+  const toggleOption = (fieldId: string, optionId: string): void => {
+    const chosen = condition(fieldId).anyOf ?? []
+    setCondition(fieldId, {
+      anyOf: chosen.includes(optionId)
+        ? chosen.filter((id) => id !== optionId)
+        : [...chosen, optionId]
+    })
+  }
+
+  const choices = (): ChoiceField[] =>
+    enabledFields(props.definition).filter((field): field is ChoiceField => field.type === 'choice')
+  /** Questions answered with a date, a sum, a number, or yes or no: one switch each. */
+  const switches = (): Field[] =>
+    enabledFields(props.definition).filter(
+      (field) => field.type !== 'choice' && field.type !== 'text'
+    )
+  const switchedOn = (field: Field): boolean =>
+    field.type === 'yesno' ? condition(field.id).is === true : condition(field.id).has === true
+  const flip = (field: Field): void => {
+    const on = !switchedOn(field)
+    setCondition(field.id, field.type === 'yesno' ? { is: on ? true : undefined } : { has: on ? true : undefined })
+  }
 
   return (
     <section class="filters" aria-label="Filter mail">
@@ -64,7 +78,7 @@ export function Filters(props: {
         <input
           class="field field--grow"
           type="search"
-          placeholder="Search subject, people and summaries"
+          placeholder="Search subject, people and what the model wrote"
           aria-label="Search"
           value={props.filter.text ?? ''}
           onInput={(event) => set({ text: event.currentTarget.value })}
@@ -108,64 +122,44 @@ export function Filters(props: {
         </label>
       </div>
 
-      <div class="filters__row">
-        <div class="filters__group" role="group" aria-label="Category">
-          <For each={MAIL_CATEGORIES}>
-            {(category) => (
-              <button
-                class="pick"
-                aria-pressed={pressed(chosen('categories', category))}
-                onClick={() => toggle('categories', category)}
-              >
-                {CATEGORY_LABELS[category]}
-              </button>
-            )}
-          </For>
-        </div>
-      </div>
+      <For each={choices()}>
+        {(field) => (
+          <div class="filters__row">
+            <span class="filters__name" dir="auto">
+              {field.name}
+            </span>
+            <div class="filters__group" role="group" aria-label={field.name}>
+              <For each={field.options}>
+                {(option) => (
+                  <button
+                    class="pick"
+                    dir="auto"
+                    aria-pressed={pressed((condition(field.id).anyOf ?? []).includes(option.id))}
+                    onClick={() => toggleOption(field.id, option.id)}
+                  >
+                    {option.name}
+                  </button>
+                )}
+              </For>
+            </div>
+          </div>
+        )}
+      </For>
 
       <div class="filters__row">
-        <div class="filters__group" role="group" aria-label="What it asks for">
-          <For each={ACTION_ORDER}>
-            {(action) => (
-              <button
-                class="pick"
-                aria-pressed={pressed(chosen('actions', action))}
-                onClick={() => toggle('actions', action)}
-              >
-                {ACTION_FILTER_LABELS[action]}
-              </button>
-            )}
-          </For>
-        </div>
-        <div class="filters__group" role="group" aria-label="Importance">
-          <For each={[...MAIL_IMPORTANCE].reverse()}>
-            {(importance) => (
-              <button
-                class="pick"
-                aria-pressed={pressed(chosen('importance', importance))}
-                onClick={() => toggle('importance', importance)}
-              >
-                {IMPORTANCE_LABELS[importance]}
-              </button>
-            )}
-          </For>
-        </div>
         <div class="filters__group" role="group" aria-label="Has">
-          <button
-            class="pick"
-            aria-pressed={pressed(props.filter.hasDeadline === true)}
-            onClick={() => set({ hasDeadline: !props.filter.hasDeadline })}
-          >
-            Has a deadline
-          </button>
-          <button
-            class="pick"
-            aria-pressed={pressed(props.filter.hasAmount === true)}
-            onClick={() => set({ hasAmount: !props.filter.hasAmount })}
-          >
-            Has an amount
-          </button>
+          <For each={switches()}>
+            {(field) => (
+              <button
+                class="pick"
+                dir="auto"
+                aria-pressed={pressed(switchedOn(field))}
+                onClick={() => flip(field)}
+              >
+                {field.type === 'yesno' ? field.name : `Has ${field.name}`}
+              </button>
+            )}
+          </For>
           <button
             class="pick"
             aria-pressed={pressed(props.filter.hasAttachment === true)}
@@ -176,9 +170,9 @@ export function Filters(props: {
         </div>
 
         <span class="filters__count">
-          {props.matching === null
-            ? ''
-            : `${formatCount(props.matching)} ${props.matching === 1 ? 'message' : 'messages'}`}
+          <Show when={props.matching !== null}>
+            {`${formatCount(props.matching ?? 0)} ${props.matching === 1 ? 'message' : 'messages'}`}
+          </Show>
         </span>
         <button class="link" onClick={() => props.onRefresh()}>
           Refresh

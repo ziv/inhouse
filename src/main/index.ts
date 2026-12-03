@@ -3,7 +3,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import { registerIpcHandlers } from './ipc'
 import { registerBrowseIpcHandlers } from './mail/browse-ipc'
 import { registerMailIpcHandlers, resumeInterruptedSyncs } from './mail/ipc'
-import { registerAnalysisIpcHandlers, startAnalysis } from './analysis/ipc'
+import { checkAnswersAtStartup, registerAnalysisIpcHandlers, startAnalysis } from './analysis/ipc'
 import { registerModelIpcHandlers } from './models/ipc'
 
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL
@@ -57,6 +57,9 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(() => {
+    // Before anything can ask for or about answers: are the stored ones still
+    // those of the questions and the model in use?
+    checkAnswersAtStartup()
     registerIpcHandlers()
     registerModelIpcHandlers()
     registerMailIpcHandlers()

@@ -1,19 +1,18 @@
 import { ipcMain, type WebContents } from 'electron'
-import { MAIL_ACTIONS, MAIL_CATEGORIES, MAIL_IMPORTANCE } from '../../shared/analysis'
 import {
-  MAIL_LABELS,
   type ChatEvent,
   type ChatTurn,
   type MailCursor,
   type MailDetail,
-  type MailFilter,
   type MailPage
 } from '../../shared/mail'
 import { IPC } from '../../shared/types'
 import { buildChatPrompt } from '../analysis/chat'
 import { holdModel } from '../analysis/model'
+import { currentDefinition, store as analysisStore } from '../analysis/runner'
 import { appDatabase } from '../db/app'
 import { MailBrowser } from './browse'
+import { toFilter } from './filter'
 
 const PAGE_SIZE = 50
 /** Messages offered to the model for a question; it reads as many of the newest as fit. */
@@ -33,15 +32,17 @@ let nextChatId = 1
 
 export function registerBrowseIpcHandlers(): void {
   ipcMain.handle(IPC.listMail, (_event, filter: unknown, cursor: unknown): MailPage =>
-    browser().list(toFilter(filter), toCursor(cursor), PAGE_SIZE)
+    browser().list(toFilter(filter, currentDefinition()), toCursor(cursor), PAGE_SIZE, currentDefinition())
   )
 
   ipcMain.handle(IPC.countMail, (_event, filter: unknown): number =>
-    browser().count(toFilter(filter))
+    browser().count(toFilter(filter, currentDefinition()))
   )
 
   ipcMain.handle(IPC.getMail, (_event, accountId: unknown, id: unknown): MailDetail | null =>
-    typeof accountId === 'string' && typeof id === 'string' ? browser().get(accountId, id) : null
+    typeof accountId === 'string' && typeof id === 'string'
+      ? browser().get(accountId, id, currentDefinition())
+      : null
   )
 
   ipcMain.handle(IPC.askMail, (event, request: unknown): number => {
@@ -69,19 +70,22 @@ async function answer(id: number, target: WebContents, raw: unknown): Promise<vo
     if (!question) throw new Error('There is no question.')
     if (!model) throw new Error('No model is installed.')
 
-    const filter = toFilter(request.filter)
+    const definition = currentDefinition()
+    const filter = toFilter(request.filter, definition)
     const open = request.open as { accountId?: unknown; id?: unknown } | null | undefined
-    const totals = browser().totals(filter)
+    const totals = browser().totals(filter, definition)
     const prompt = buildChatPrompt({
       question: question.slice(0, MAX_QUESTION_CHARS),
       history: toHistory(request.history),
-      items: browser().list(filter, null, CHAT_CANDIDATES).items,
+      items: browser().list(filter, null, CHAT_CANDIDATES, definition).items,
       totals,
       open:
         open && typeof open.accountId === 'string' && typeof open.id === 'string'
-          ? browser().get(open.accountId, open.id)
+          ? browser().get(open.accountId, open.id, definition)
           : null,
-      now: new Date()
+      now: new Date(),
+      definition,
+      settings: analysisStore().loadChatSettings()
     })
 
     await model.engine.chat(prompt, controller.signal, {
@@ -100,32 +104,6 @@ async function answer(id: number, target: WebContents, raw: unknown): Promise<vo
 }
 
 // ---- nothing from the window is trusted to have the right shape
-
-function toFilter(raw: unknown): MailFilter {
-  const input = (raw ?? {}) as Record<string, unknown>
-  const text = (value: unknown): string | undefined =>
-    typeof value === 'string' && value.trim() ? value.trim().slice(0, 200) : undefined
-  const day = (value: unknown): string | undefined =>
-    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined
-  const among = <T extends string>(allowed: readonly T[], value: unknown): T[] | undefined => {
-    if (!Array.isArray(value)) return undefined
-    const chosen = allowed.filter((option) => value.includes(option))
-    return chosen.length > 0 ? chosen : undefined
-  }
-  return {
-    text: text(input.text),
-    from: text(input.from),
-    label: MAIL_LABELS.find((label) => label === input.label),
-    categories: among(MAIL_CATEGORIES, input.categories),
-    actions: among(MAIL_ACTIONS, input.actions),
-    importance: among(MAIL_IMPORTANCE, input.importance),
-    after: day(input.after),
-    before: day(input.before),
-    hasDeadline: input.hasDeadline === true,
-    hasAmount: input.hasAmount === true,
-    hasAttachment: input.hasAttachment === true
-  }
-}
 
 function toCursor(raw: unknown): MailCursor | null {
   const input = raw as Partial<MailCursor> | null | undefined

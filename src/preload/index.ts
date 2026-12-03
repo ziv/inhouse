@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { AnalysisStatus } from '../shared/analysis'
+import type { AnalysisStatus, TryEvent } from '../shared/analysis'
 import type { ChatEvent } from '../shared/mail'
+import type { Definition } from '../shared/schema'
 import { IPC, type DownloadProgress, type InhouseApi, type SyncStatus } from '../shared/types'
 
 const api: InhouseApi = {
@@ -17,6 +18,9 @@ const api: InhouseApi = {
   getModelRecommendations: () => ipcRenderer.invoke(IPC.getModelRecommendations),
   downloadModel: (id) => ipcRenderer.invoke(IPC.downloadModel, id),
   cancelModelDownload: () => ipcRenderer.invoke(IPC.cancelModelDownload),
+  listModels: () => ipcRenderer.invoke(IPC.listModels),
+  useModel: (id, confirmDelete) => ipcRenderer.invoke(IPC.useModel, id, confirmDelete),
+  deleteModel: (id) => ipcRenderer.invoke(IPC.deleteModel, id),
   onModelDownloadProgress: (listener) => {
     const handler = (_event: IpcRendererEvent, progress: DownloadProgress): void =>
       listener(progress)
@@ -43,6 +47,28 @@ const api: InhouseApi = {
     ipcRenderer.on(IPC.analysisProgress, handler)
     return () => ipcRenderer.removeListener(IPC.analysisProgress, handler)
   },
+  dismissAnalysisNotice: () => ipcRenderer.invoke(IPC.dismissAnalysisNotice),
+
+  getDefinition: () => ipcRenderer.invoke(IPC.getDefinition),
+  saveDefinition: (draft, confirmDelete) =>
+    ipcRenderer.invoke(IPC.saveDefinition, draft, confirmDelete),
+  onDefinitionChanged: (listener) => {
+    const handler = (_event: IpcRendererEvent, definition: Definition): void => listener(definition)
+    ipcRenderer.on(IPC.definitionChanged, handler)
+    return () => ipcRenderer.removeListener(IPC.definitionChanged, handler)
+  },
+  tryDefinition: (draft) => ipcRenderer.invoke(IPC.tryDefinition, draft),
+  cancelTry: () => ipcRenderer.invoke(IPC.cancelTry),
+  onTryEvent: (listener) => {
+    const handler = (_event: IpcRendererEvent, event: TryEvent): void => listener(event)
+    ipcRenderer.on(IPC.tryEvent, handler)
+    return () => ipcRenderer.removeListener(IPC.tryEvent, handler)
+  },
+  exportDefinition: (draft) => ipcRenderer.invoke(IPC.exportDefinition, draft),
+  importDefinition: () => ipcRenderer.invoke(IPC.importDefinition),
+
+  getChatSettings: () => ipcRenderer.invoke(IPC.getChatSettings),
+  saveChatSettings: (settings) => ipcRenderer.invoke(IPC.saveChatSettings, settings),
 
   listMail: (filter, cursor) => ipcRenderer.invoke(IPC.listMail, filter, cursor),
   countMail: (filter) => ipcRenderer.invoke(IPC.countMail, filter),

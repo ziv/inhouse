@@ -1,14 +1,8 @@
 import { createSignal, For, Show } from 'solid-js'
 import type { MailDetail } from '../../../shared/mail'
-import {
-  ACTION_LABELS,
-  CATEGORY_LABELS,
-  formatBytes,
-  formatDay,
-  formatFullDate,
-  formatMoney,
-  senderName
-} from '../format'
+import { enabledFields, type Definition } from '../../../shared/schema'
+import { AnswerMarks, AnswerTexts } from '../Answers'
+import { formatBytes, formatFullDate, senderName } from '../format'
 
 /**
  * Wraps the HTML of a message for display in a frame that can do nothing: the
@@ -31,10 +25,15 @@ function frameDocument(html: string): string {
 }
 
 /** One message, for reading. Nothing here can change or delete it. */
-export function Reader(props: { message: MailDetail; onClose: () => void }) {
+export function Reader(props: { message: MailDetail; definition: Definition; onClose: () => void }) {
   // Remembered across messages: someone who prefers plain text prefers it everywhere.
   const [plain, setPlain] = createSignal(false)
-  const analysis = () => props.message.analysis
+  const asked = () => enabledFields(props.definition)
+  /** Null until the model has been through the message, and when it had nothing to say. */
+  const answers = () => {
+    const found = props.message.answers
+    return found && Object.keys(found).length > 0 ? found : null
+  }
   const showHtml = () => !plain() && Boolean(props.message.bodyHtml)
 
   return (
@@ -61,27 +60,15 @@ export function Reader(props: { message: MailDetail; onClose: () => void }) {
           <dd>{formatFullDate(props.message.receivedAt)}</dd>
         </dl>
 
-        <Show when={analysis()}>
+        <Show when={answers()}>
           {(found) => (
             <div class="reader__analysis">
-              <div class="result__tags">
-                <span class="chip">{CATEGORY_LABELS[found().category]}</span>
-                <Show when={ACTION_LABELS[found().action]}>
-                  <span class="chip chip--action">{ACTION_LABELS[found().action]}</span>
-                </Show>
-                <Show when={found().importance === 'high'}>
-                  <span class="chip chip--important">Important</span>
-                </Show>
-                <Show when={found().deadline}>
-                  {(deadline) => <span class="result__fact">by {formatDay(deadline())}</span>}
-                </Show>
-                <Show when={found().amount !== null && found().currency}>
-                  {(currency) => (
-                    <span class="result__fact">{formatMoney(found().amount ?? 0, currency())}</span>
-                  )}
-                </Show>
-              </div>
-              <p dir="auto">{found().summary}</p>
+              <AnswerMarks fields={asked()} answers={found()} everything />
+              <AnswerTexts
+                fields={asked()}
+                answers={found()}
+                labelled={asked().filter((field) => field.type === 'text').length > 1}
+              />
             </div>
           )}
         </Show>

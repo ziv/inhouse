@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import type { InstalledModel } from '../../shared/types'
@@ -23,7 +23,7 @@ function activeFile(): string {
  * A file only gets its final name after its checksum passed, so a file with
  * the right name and size is a complete, verified model.
  */
-function isInstalled(model: CatalogModel): boolean {
+export function isInstalled(model: CatalogModel): boolean {
   try {
     return statSync(modelPath(model)).size === model.sizeBytes
   } catch {
@@ -64,4 +64,10 @@ export function partialBytes(model: CatalogModel): number {
   } catch {
     return 0
   }
+}
+
+/** Deletes a model's file and whatever is left of an unfinished download of it. */
+export function removeModelFiles(model: CatalogModel): void {
+  rmSync(modelPath(model), { force: true })
+  rmSync(partialPath(modelPath(model)), { force: true })
 }

@@ -9,7 +9,7 @@ export type Database = DatabaseSync
  * Schema changes, oldest first. Never edit an entry that has shipped; add a new
  * one. The database remembers how many it has applied in `user_version`.
  */
-const MIGRATIONS: readonly string[] = [
+export const MIGRATIONS: readonly string[] = [
   `
   CREATE TABLE messages (
     account_id        TEXT NOT NULL,
@@ -95,6 +95,65 @@ const MIGRATIONS: readonly string[] = [
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  `,
+  `
+  -- What the model is asked became something the person can edit, so answers
+  -- are no longer columns. One row per message the model has been through, and
+  -- one row per answer; an answer of "none" has no row. Every row here belongs
+  -- to the definition whose fingerprint is in settings ('answers_fingerprint'):
+  -- when the definition changes, both tables are emptied.
+  CREATE TABLE analysis_runs (
+    account_id   TEXT NOT NULL,
+    message_id   TEXT NOT NULL,
+    status       TEXT NOT NULL,        -- done | skipped | failed
+    model_id     TEXT,                 -- NULL when no model was asked
+    analyzed_at  INTEGER NOT NULL,     -- epoch ms
+    duration_ms  INTEGER,
+    note         TEXT,                 -- why it was skipped or failed
+    PRIMARY KEY (account_id, message_id)
+  );
+  CREATE INDEX analysis_runs_status ON analysis_runs (status);
+  CREATE INDEX analysis_runs_recent ON analysis_runs (analyzed_at) WHERE status = 'done';
+
+  CREATE TABLE analysis_values (
+    account_id    TEXT NOT NULL,
+    message_id    TEXT NOT NULL,
+    field_id      TEXT NOT NULL,
+    option_id     TEXT,                -- a choice
+    text_value    TEXT,                -- free text
+    number_value  REAL,                -- money, a number; 1 or 0 for yes or no
+    unit          TEXT,                -- money: the currency
+    date_value    TEXT,                -- YYYY-MM-DD
+    PRIMARY KEY (account_id, message_id, field_id)
+  );
+  CREATE INDEX analysis_values_by_option ON analysis_values (field_id, option_id);
+  CREATE INDEX analysis_values_by_date ON analysis_values (field_id, date_value);
+  CREATE INDEX analysis_values_by_number ON analysis_values (field_id, number_value);
+
+  -- Answers given to the six fixed questions are kept, under the ids the
+  -- default definition uses for them.
+  INSERT INTO analysis_runs (account_id, message_id, status, model_id, analyzed_at, duration_ms, note)
+    SELECT account_id, message_id, status, model_id, analyzed_at, duration_ms, note FROM analysis;
+  INSERT INTO analysis_values (account_id, message_id, field_id, text_value)
+    SELECT account_id, message_id, 'summary', summary FROM analysis
+    WHERE status = 'done' AND summary IS NOT NULL;
+  INSERT INTO analysis_values (account_id, message_id, field_id, option_id)
+    SELECT account_id, message_id, 'category', category FROM analysis
+    WHERE status = 'done' AND category IS NOT NULL;
+  INSERT INTO analysis_values (account_id, message_id, field_id, option_id)
+    SELECT account_id, message_id, 'action', action FROM analysis
+    WHERE status = 'done' AND action IS NOT NULL;
+  INSERT INTO analysis_values (account_id, message_id, field_id, option_id)
+    SELECT account_id, message_id, 'importance', importance FROM analysis
+    WHERE status = 'done' AND importance IS NOT NULL;
+  INSERT INTO analysis_values (account_id, message_id, field_id, date_value)
+    SELECT account_id, message_id, 'deadline', deadline FROM analysis
+    WHERE status = 'done' AND deadline IS NOT NULL;
+  INSERT INTO analysis_values (account_id, message_id, field_id, number_value, unit)
+    SELECT account_id, message_id, 'amount', amount, currency FROM analysis
+    WHERE status = 'done' AND amount IS NOT NULL AND currency IS NOT NULL;
+
+  DROP TABLE analysis;
   `
 ]
 

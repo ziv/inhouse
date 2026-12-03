@@ -3,11 +3,12 @@
 A desktop mail reader that sorts your Gmail with a language model running on
 your own computer.
 
-Inhouse downloads your mail to a local database, asks a small local model six
-questions about every message (what kind of mail it is, whether you have to do
-something, by when, how much money it is about, how important it is, and a
-one-line summary), and then lets you filter, read and ask questions about your
-mail using those answers.
+Inhouse downloads your mail to a local database, asks a small local model a
+few questions about every message, and then lets you filter, read and ask
+questions about your mail using the answers. It comes with six questions (what
+kind of mail it is, whether you have to do something, by when, how much money
+it is about, how important it is, and a one-line summary), and you can change
+them, remove them or add your own.
 
 Your mail is read from Gmail and stays on your computer. No mail text is sent
 to any AI service: the model is a file on your disk and runs in a local process.
@@ -22,6 +23,7 @@ run it from source.
 - [What it does today](#what-it-does-today)
 - [What it does not do](#what-it-does-not-do)
 - [What the model is asked](#what-the-model-is-asked)
+- [Changing the questions](#changing-the-questions)
 - [Requirements](#requirements)
 - [Google Cloud setup](#google-cloud-setup)
 - [Run it from source](#run-it-from-source)
@@ -36,7 +38,7 @@ run it from source.
 
 ## What it does today
 
-The app walks you through three setup steps and then opens on two screens.
+The app walks you through three setup steps and then opens on three screens.
 
 **Setup**
 
@@ -60,8 +62,9 @@ The app walks you through three setup steps and then opens on two screens.
   - sender
   - Gmail's own labels: Inbox, Sent, Unread, Starred, Important, and the
     Primary / Promotions / Social / Updates / Forums tabs
-  - the model's answers: category, action, importance, has a deadline, has an
-    amount
+  - the model's answers, one filter for each question: the possible answers of
+    a question with a list of them, "has a deadline", "has an amount", and so
+    on for the questions you add
   - date range, has attachments
 - A reader. HTML mail is shown as sent, in a sandbox with remote images and
   scripts blocked; a plain-text view is one click away. The model's answers for
@@ -73,9 +76,24 @@ The app walks you through three setup steps and then opens on two screens.
 **Status screen**
 
 - Progress of the mail download and of the analysis, with pause and resume.
-- How many messages fell into each category, and the latest answers.
-- The connected mailbox, with a Disconnect button. Disconnecting revokes
-  Inhouse's access at Google and deletes that mailbox's mail from the computer.
+- How many messages got each answer, for the questions you chose to count, and
+  the latest answers.
+
+**Settings screen**
+
+- **Questions**: what the model is asked about every message. See
+  [Changing the questions](#changing-the-questions).
+- **Prompt**: the opening instructions, how much of a message the model reads,
+  and the exact text it is given, shown as you edit.
+- **Try it**: runs the questions you are editing on a few recent messages and
+  shows the answers next to the stored ones, without saving anything.
+- **Conversation**: the instructions for the conversation area and how much it
+  may read and write.
+- **Model**: download another model, switch to it, or delete a model file.
+- **Mailboxes**: connect another Gmail mailbox, or disconnect one.
+  Disconnecting revokes Inhouse's access at Google and deletes that mailbox's
+  mail and answers from the computer. Disconnecting the last one brings back
+  the setup steps.
 
 ## What it does not do
 
@@ -99,10 +117,10 @@ Knowing this is useful before you ask for something.
 
 ## What the model is asked
 
-Every received message gets these six answers. They are the fields you can
-filter on, and the natural place to start when proposing a change.
+Out of the box, every received message gets these six answers. They are what
+you filter on.
 
-| Field | Values |
+| Question | Answers |
 | --- | --- |
 | `category` | `personal`, `work`, `transaction`, `bill`, `account`, `newsletter`, `promotion`, `social`, `other` |
 | `action` | `reply` (a person is waiting for an answer), `do` (pay, sign, confirm, book, fill in), `read`, `none` |
@@ -118,8 +136,64 @@ replies and invisible padding are removed first.
 
 Drafts, chat transcripts and mail you sent are stored but not analyzed.
 
-The exact wording of the questions is in
-[src/main/analysis/prompt.ts](src/main/analysis/prompt.ts).
+The built-in questions and their wording are in
+[src/shared/default-definition.ts](src/shared/default-definition.ts). The text
+the model is given is put together from them in
+[src/main/analysis/compile.ts](src/main/analysis/compile.ts), and Settings →
+Prompt shows it in full.
+
+## Changing the questions
+
+Settings → Questions is where the questions are edited. Nothing changes until
+you press Save.
+
+A question has a name, a sentence telling the model what to answer, and one of
+six kinds of answer:
+
+| Kind | The answer |
+| --- | --- |
+| One of a list | Exactly one of the answers you list. Each has a name, an optional note on when to choose it, and a colour. |
+| Free text | A short text, up to a length you set, in the language of the message, in English or in Hebrew |
+| A date | A date, or nothing |
+| A sum of money | An amount and its currency, or nothing |
+| A number | A number, or nothing |
+| Yes or no | Yes or no |
+
+Names and answers can be in any language. Up to 12 questions can be asked at
+once; a question can be turned off without deleting it. For each question you
+also choose where its answer shows: in the mail list, in the counts on the
+Status screen, and in what the conversation is given.
+
+Next to the questions you can change the opening instructions, how much of a
+message the model reads, which hints it gets, and which mail is skipped. The
+settings screen shows how long one message is expected to take with the
+questions as they are.
+
+**Saving can delete every answer.** The answers were given to the old
+questions, so when what the model is asked changes, Inhouse deletes all of them
+and analyzes the mail again from the start. There is no partial update. The
+save bar says which it will be before you press Save, and a deleting save asks
+you to confirm.
+
+| Change | Answers |
+| --- | --- |
+| A question's name, wording or kind; an answer's name or note; adding, removing or reordering answers | Deleted |
+| Adding, removing, reordering, or turning a question on or off | Deleted |
+| The instructions, how much text is read, the hints, which mail is skipped | Deleted |
+| Switching to another model | Deleted |
+| Where an answer shows, an answer's colour, hiding an answer from the list | Kept |
+| Editing, adding or removing a question that is turned off | Kept |
+| The conversation settings | Kept |
+
+Analyzing again takes as long as the first time: about 5 seconds a message on
+the computer described under [Speed and limits](#speed-and-limits). *Try it*
+is there so you can see what a change does on a few messages before paying
+that price.
+
+**Export** writes the questions to a JSON file, and **Import** reads one into
+the editor, where it still has to be saved. The file holds the questions and
+settings only, no mail and no answers. **Built-in questions** puts the original
+six back.
 
 ## Requirements
 
@@ -229,6 +303,23 @@ npm start
 
 `npm run typecheck` checks the types without building.
 
+```bash
+npm test
+```
+
+runs the tests. They use made-up mail and a stand-in for the model, need no
+Google account, and finish in a few seconds.
+
+```bash
+npm run eval
+```
+
+runs the built-in questions on the made-up messages in
+[tests/fixtures/mail.ts](tests/fixtures/mail.ts) with the real model you
+downloaded, and prints how often the answers match what a careful reader would
+say. It takes a couple of minutes and is the way to check a change to the
+wording or to the way the prompt is put together.
+
 ## Packaging a build
 
 For making a build that others can download. macOS on Apple Silicon only.
@@ -280,6 +371,11 @@ computer's memory; you can pick another.
 The model runs through [node-llama-cpp](https://node-llama-cpp.withcat.ai/) in
 a process of its own, and is unloaded after a few idle minutes.
 
+More than one model can be on disk, and Settings → Model switches between
+them. Another model answers differently, so switching deletes every answer and
+the mail is analyzed again; the app asks first. Downloading a model does not
+switch to it.
+
 So far only Qwen 3.5 9B has been used for real work. The others download and
 are expected to work, but their answers have not been checked.
 
@@ -298,12 +394,13 @@ Everything is in one folder:
 
 | File | Contents |
 | --- | --- |
-| `mail.sqlite` | Your downloaded mail and the model's answers. **Not encrypted.** |
-| `accounts.json` | The connected mailbox and its sign-in tokens, encrypted with your system's keychain |
+| `mail.sqlite` | Your downloaded mail, the model's answers, and your questions and settings. **Not encrypted.** |
+| `accounts.json` | The connected mailboxes and their sign-in tokens, encrypted with your system's keychain |
 | `google-client.json` | Your own Google client, if you entered one; the secret is encrypted the same way |
-| `models/` | The downloaded model file |
+| `models/` | The downloaded model files |
 
-To remove everything, disconnect the mailbox in the app and delete the folder.
+To remove everything, disconnect the mailboxes in Settings → Mailboxes and
+delete the folder.
 
 The only places Inhouse connects to are Google (sign-in and the Gmail API) and
 Hugging Face (downloading the model). There is no telemetry and no server of
@@ -316,9 +413,10 @@ Measured on a MacBook Pro with an M3 Pro and 36 GB of memory, with Qwen 3.5 9B:
 - **Download:** about 90 messages a minute. This is Gmail's limit, not the
   computer's: Google allows each user about 100 full messages a minute.
   10,000 messages take close to two hours.
-- **Analysis:** about 5 seconds a message, so about 12 a minute. 10,000
-  messages take around 14 hours. It runs in the background, newest mail first,
-  and can be paused and continued at any time.
+- **Analysis:** about 5 seconds a message with the built-in questions, so
+  about 12 a minute. 10,000 messages take around 14 hours. It runs in the
+  background, newest mail first, and can be paused and continued at any time.
+  More questions and longer answers take longer.
 - **Questions:** a few seconds until the answer starts (plus about 10 seconds
   if the model has to be loaded first), and 20 to 35 seconds for a full answer.
   The model reads the newest messages that the filter shows, as many as fit
@@ -345,7 +443,9 @@ act on when it says:
 3. **What you expected to see instead.**
 4. **Which part it touches**, if you know:
    - *what is downloaded* (for example new mail, attachments)
-   - *what the model is asked* (a new field, a new category, different wording)
+   - *what the model is asked*. You can change the questions yourself in
+     Settings, so say what the editor would not let you do, or attach the file
+     from Settings → Questions → Export if the built-in questions should change
    - *filtering and reading*
    - *the conversation with the model*
    - *setup* (connection, models, platforms)
@@ -370,16 +470,20 @@ only shows it.
 
 ```
 src/
-  shared/            Types shared by both sides
+  shared/            Types shared by both sides; the questions and their rules
   main/              Main process
     providers/gmail/   Sign-in and the Gmail API client
     accounts/          Connected mailboxes and their encrypted tokens
     models/            Model list, hardware check, download
     mail/              Download to SQLite; queries for the mail screen
-    analysis/          Prompt, answer format, queue, the model process, chat
+    analysis/          Turning the questions into a prompt and an answer
+                       format, the queue, the model process, chat
     db/                Database schema and migrations
   preload/           The narrow bridge between the window and the main process
-  renderer/          The window: setup steps, mail screen, status screen
+  renderer/          The window: setup steps, mail, status and settings screens
+tests/               Tests, with made-up mail in tests/fixtures
+scripts/eval.ts      Runs the questions on the made-up mail with the real model
+docs/specs/          Design documents
 ```
 
 ## Security

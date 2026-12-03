@@ -5,7 +5,9 @@ import type {
   MailFilter,
   MailListItem
 } from '../../../shared/mail'
-import { ACTION_LABELS, CATEGORY_LABELS, formatListDate, senderName } from '../format'
+import type { Definition } from '../../../shared/schema'
+import { AnswerMarks, fieldsById, summaryOf } from '../Answers'
+import { formatListDate, senderName } from '../format'
 import { Chat } from './Chat'
 import { Filters, isEmptyFilter } from './Filters'
 import { Reader } from './Reader'
@@ -20,7 +22,9 @@ const LOAD_MORE_WITHIN_PX = 400
  * open message on the right, and questions to the model at the bottom.
  * Read-only throughout.
  */
-export function MailScreen() {
+export function MailScreen(props: { definition: Definition }) {
+  const chips = () => fieldsById(props.definition, props.definition.display.listChips)
+
   const [filter, setFilter] = createSignal<MailFilter>({})
   const [items, setItems] = createSignal<MailListItem[]>([])
   const [next, setNext] = createSignal<MailCursor | null>(null)
@@ -102,6 +106,7 @@ export function MailScreen() {
   return (
     <main class="mail">
       <Filters
+        definition={props.definition}
         filter={filter()}
         matching={matching()}
         onChange={changeFilter}
@@ -139,20 +144,10 @@ export function MailScreen() {
                   {item.subject ?? '(no subject)'}
                 </span>
                 <span class="mail-row__preview" dir="auto">
-                  {item.analysis?.summary ?? item.snippet}
+                  {summaryOf(props.definition, item.answers) ?? item.snippet}
                 </span>
-                <Show when={item.analysis}>
-                  {(analysis) => (
-                    <span class="mail-row__tags">
-                      <span class="chip">{CATEGORY_LABELS[analysis().category]}</span>
-                      <Show when={ACTION_LABELS[analysis().action]}>
-                        <span class="chip chip--action">{ACTION_LABELS[analysis().action]}</span>
-                      </Show>
-                      <Show when={analysis().importance === 'high'}>
-                        <span class="chip chip--important">Important</span>
-                      </Show>
-                    </span>
-                  )}
+                <Show when={item.answers}>
+                  {(answers) => <AnswerMarks fields={chips()} answers={answers()} />}
                 </Show>
               </button>
             )}
@@ -164,7 +159,13 @@ export function MailScreen() {
             when={open()}
             fallback={<p class="mail__empty">Choose a message to read it.</p>}
           >
-            {(message) => <Reader message={message()} onClose={() => setOpen(null)} />}
+            {(message) => (
+              <Reader
+                message={message()}
+                definition={props.definition}
+                onClose={() => setOpen(null)}
+              />
+            )}
           </Show>
         </div>
       </div>
