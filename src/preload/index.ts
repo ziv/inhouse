@@ -30,6 +30,8 @@ const api: InhouseApi = {
 
   getSyncStatuses: () => ipcRenderer.invoke(IPC.getSyncStatuses),
   startSync: (accountId, range) => ipcRenderer.invoke(IPC.startSync, accountId, range),
+  checkNewMail: (accountId) => ipcRenderer.invoke(IPC.checkNewMail, accountId),
+  clearMail: () => ipcRenderer.invoke(IPC.clearMail),
   pauseSync: (accountId) => ipcRenderer.invoke(IPC.pauseSync, accountId),
   resumeSync: (accountId) => ipcRenderer.invoke(IPC.resumeSync, accountId),
   onSyncProgress: (listener) => {

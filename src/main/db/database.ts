@@ -154,6 +154,11 @@ export const MIGRATIONS: readonly string[] = [
     WHERE status = 'done' AND amount IS NOT NULL AND currency IS NOT NULL;
 
   DROP TABLE analysis;
+  `,
+  `
+  -- A check for new mail lists only from here on (seconds), not the whole
+  -- range. NULL means the listing covers the range from its start.
+  ALTER TABLE sync_state ADD COLUMN list_after INTEGER;
   `
 ]
 

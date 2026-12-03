@@ -56,7 +56,9 @@ The app walks you through three setup steps and then opens on three screens.
 **Mail screen**
 
 - A list of your downloaded mail, newest first, that loads more as you scroll.
-- Filters on everything that is known about a message:
+  Each line shows the sender, the subject, the model's summary and its answers.
+- Filters in a panel beside the list, which can be hidden, on everything that
+  is known about a message:
   - text (searches subject, sender, recipients, Gmail's preview snippet and the
     model's summary)
   - sender
@@ -66,12 +68,17 @@ The app walks you through three setup steps and then opens on three screens.
     a question with a list of them, "has a deadline", "has an amount", and so
     on for the questions you add
   - date range, has attachments
-- A reader. HTML mail is shown as sent, in a sandbox with remote images and
-  scripts blocked; a plain-text view is one click away. The model's answers for
-  the open message are shown next to it. Links open in your browser.
+- A reader. Clicking a message opens it in place of the list; Back, the close
+  button or Esc returns to the list at the same message, and two arrows step to
+  the newer and the older message. HTML mail is shown as sent, in a sandbox
+  with remote images and scripts blocked; a plain-text view is one click away.
+  The model's answers for the open message are shown above it. Links open in
+  your browser.
 - A conversation area under the list where you ask the local model about the
   mail that the current filter shows, and about the open message. Counts and
-  sums of money are computed by the app, not guessed by the model.
+  sums of money are computed by the app, not guessed by the model. Drag the
+  line above it to change its height; while a message is open and nothing has
+  been asked yet, it shrinks to a strip to leave the message more room.
 
 **Status screen**
 
@@ -94,6 +101,9 @@ The app walks you through three setup steps and then opens on three screens.
   Disconnecting revokes Inhouse's access at Google and deletes that mailbox's
   mail and answers from the computer. Disconnecting the last one brings back
   the setup steps.
+- **Appearance**: light, dark, or the same as the computer, and one of seven
+  colours for the window. The button at the top right of the window switches
+  between light and dark as well.
 
 ## What it does not do
 
@@ -399,6 +409,9 @@ Everything is in one folder:
 | `google-client.json` | Your own Google client, if you entered one; the secret is encrypted the same way |
 | `models/` | The downloaded model files |
 
+The look of the window (light or dark, its colour, the height of the
+conversation area) is kept with the window's own settings in the same folder.
+
 To remove everything, disconnect the mailboxes in Settings → Mailboxes and
 delete the folder.
 
@@ -494,3 +507,10 @@ not, and how to report a problem.
 ## License
 
 [MIT](LICENSE)
+
+The window's typeface is [Rubik](https://fonts.google.com/specimen/Rubik),
+under the SIL Open Font License 1.1. It is packaged with the app from the
+`@fontsource-variable/rubik` package, so nothing is fetched for it when the
+app runs. Its licence is in
+[src/renderer/public/licenses/Rubik-OFL.txt](src/renderer/public/licenses/Rubik-OFL.txt)
+and goes into every build.

@@ -25,7 +25,14 @@ import {
   tryDefinition
 } from './runner'
 
-export { checkAnswersAtStartup, mailArrived, modelChanged, startAnalysis } from './runner'
+export {
+  broadcast as broadcastAnalysis,
+  checkAnswersAtStartup,
+  mailArrived,
+  modelChanged,
+  startAnalysis,
+  stopForMailRemoval
+} from './runner'
 
 const RECENT_LIMIT = 30
 

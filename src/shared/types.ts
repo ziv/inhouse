@@ -180,6 +180,10 @@ export interface SyncStatus {
   found: number
   /** Messages whose content is stored locally. */
   downloaded: number
+  /** How far back the download reaches, in epoch ms; null means all mail. */
+  since: number | null
+  /** When the mailbox was last gone through to the end, in epoch ms; null if never yet. */
+  checkedAt: number | null
 }
 
 /** The API the preload script exposes to the renderer as `window.inhouse`. */
@@ -219,7 +223,21 @@ export interface InhouseApi {
   /** One entry for every mailbox whose history range has been chosen. */
   getSyncStatuses(): Promise<SyncStatus[]>
   /** Chooses the range for a mailbox and starts downloading its mail. */
+  /**
+   * Downloads the mail in this range. For a mailbox that already has mail, the
+   * download reaches further back and never forgets what it has.
+   */
   startSync(accountId: string, range: SyncRange): Promise<SyncStatus>
+  /**
+   * Looks for mail that arrived since the last download, in one mailbox or,
+   * without an id, in all of them. Mailboxes still downloading are left alone.
+   */
+  checkNewMail(accountId?: string): Promise<void>
+  /**
+   * Deletes all downloaded mail and every answer about it, for every mailbox.
+   * The mailboxes stay connected; each needs a range chosen again.
+   */
+  clearMail(): Promise<void>
   pauseSync(accountId: string): Promise<void>
   /** Continues a paused or failed download. */
   resumeSync(accountId: string): Promise<void>
@@ -295,6 +313,8 @@ export const IPC = {
   deleteModel: 'models:delete',
   getSyncStatuses: 'sync:statuses',
   startSync: 'sync:start',
+  checkNewMail: 'sync:new',
+  clearMail: 'mail:clear',
   pauseSync: 'sync:pause',
   resumeSync: 'sync:resume',
   syncProgress: 'sync:progress',

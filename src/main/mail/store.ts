@@ -7,22 +7,28 @@ export interface SyncRecord {
   range: SyncRange
   /** Epoch seconds; null means all mail. */
   afterEpoch: number | null
+  /** Epoch seconds the listing in progress starts from; null means from the start of the range. */
+  listAfter: number | null
   phase: 'listing' | 'downloading' | 'done'
   paused: boolean
   pageToken: string | null
   error: string | null
   needsSignIn: boolean
+  /** Epoch ms of the last time the download ran to its end; null if it never has. */
+  finishedAt: number | null
 }
 
 interface SyncRow {
   account_id: string
   range: string
   after_epoch: number | null
+  list_after: number | null
   phase: string
   paused: number
   page_token: string | null
   error: string | null
   needs_sign_in: number
+  finished_at: number | null
 }
 
 /** All reads and writes of downloaded mail and of download progress. */
@@ -55,11 +61,34 @@ export class MailStore {
         `INSERT INTO sync_state (account_id, range, after_epoch, phase, started_at)
          VALUES (?, ?, ?, 'listing', ?)
          ON CONFLICT (account_id) DO UPDATE SET
-           range = excluded.range, after_epoch = excluded.after_epoch, phase = 'listing',
-           paused = 0, page_token = NULL, error = NULL, needs_sign_in = 0,
+           range = excluded.range, after_epoch = excluded.after_epoch, list_after = NULL,
+           phase = 'listing', paused = 0, page_token = NULL, error = NULL, needs_sign_in = 0,
            started_at = excluded.started_at, finished_at = NULL`
       )
       .run(accountId, range, afterEpoch, now)
+  }
+
+  /**
+   * Starts a listing of the mail from `listAfter` on, to pick up what arrived
+   * since the last download. The range and the downloaded mail stay as they are.
+   */
+  beginNewMailCheck(accountId: string, listAfter: number | null, now: number): void {
+    this.db
+      .prepare(
+        `UPDATE sync_state SET
+           list_after = ?, phase = 'listing', paused = 0, page_token = NULL, error = NULL,
+           needs_sign_in = 0, started_at = ?
+         WHERE account_id = ?`
+      )
+      .run(listAfter, now, accountId)
+  }
+
+  /** When the newest stored message of a mailbox arrived, in epoch ms; null without mail. */
+  newestDate(accountId: string): number | null {
+    const row = this.db
+      .prepare('SELECT MAX(internal_date) AS newest FROM messages WHERE account_id = ?')
+      .get(accountId) as { newest: number | null }
+    return row.newest
   }
 
   setPageToken(accountId: string, pageToken: string | null): void {
@@ -174,6 +203,21 @@ export class MailStore {
     return { found: listed - failed, downloaded: listed - pending - failed }
   }
 
+  /**
+   * Removes all downloaded mail, every answer about it and the record of what
+   * was downloaded, for every mailbox. The file is then rebuilt, so the deleted
+   * mail is not left behind in its unused pages.
+   */
+  clearAll(): void {
+    transaction(this.db, () => {
+      this.db.exec(
+        'DELETE FROM messages; DELETE FROM analysis_runs; DELETE FROM analysis_values; DELETE FROM sync_state;'
+      )
+    })
+    this.db.exec('VACUUM')
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  }
+
   /** Removes everything stored for a mailbox. */
   deleteAccount(accountId: string): void {
     transaction(this.db, () => {
@@ -190,10 +234,12 @@ function toSyncRecord(row: SyncRow): SyncRecord {
     accountId: row.account_id,
     range: row.range as SyncRange,
     afterEpoch: row.after_epoch,
+    listAfter: row.list_after,
     phase: row.phase as SyncRecord['phase'],
     paused: row.paused === 1,
     pageToken: row.page_token,
     error: row.error,
-    needsSignIn: row.needs_sign_in === 1
+    needsSignIn: row.needs_sign_in === 1,
+    finishedAt: row.finished_at
   }
 }

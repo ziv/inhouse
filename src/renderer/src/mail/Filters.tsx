@@ -1,14 +1,42 @@
-import { For, Show } from 'solid-js'
-import {
-  MAIL_LABELS,
-  type FieldFilter,
-  type MailFilter,
-  type MailLabel
-} from '../../../shared/mail'
+import { For } from 'solid-js'
+import type { JSX } from '@solidjs/web'
+import type { FieldFilter, MailFilter, MailLabel } from '../../../shared/mail'
 import { enabledFields, type ChoiceField, type Definition, type Field } from '../../../shared/schema'
-import { formatCount, LABEL_LABELS } from '../format'
+import { LABEL_LABELS } from '../format'
+import {
+  BookmarkIcon,
+  CalendarIcon,
+  FilterIcon,
+  InboxIcon,
+  MailIcon,
+  SendIcon,
+  SparkleIcon,
+  StarIcon,
+  TagIcon,
+  UnreadIcon,
+  UserIcon
+} from '../icons'
 
 const pressed = (on: boolean): 'true' | 'false' => (on ? 'true' : 'false')
+
+/** Gmail's marks that read like places to look in, each with its icon. */
+const PLACES: readonly { label: MailLabel | undefined; name: string; icon: () => JSX.Element }[] = [
+  { label: undefined, name: 'All mail', icon: () => <MailIcon size={16} /> },
+  { label: 'inbox', name: 'Inbox', icon: () => <InboxIcon size={16} /> },
+  { label: 'sent', name: 'Sent', icon: () => <SendIcon size={16} /> },
+  { label: 'unread', name: 'Unread', icon: () => <UnreadIcon size={16} /> },
+  { label: 'starred', name: 'Starred', icon: () => <StarIcon size={16} /> },
+  { label: 'important', name: 'Important', icon: () => <BookmarkIcon size={16} /> }
+]
+
+/** The tabs Gmail sorts the inbox into. */
+const TABS: readonly { label: MailLabel; name: string }[] = [
+  { label: 'primary', name: 'Primary' },
+  { label: 'promotions', name: 'Promotions' },
+  { label: 'social', name: 'Social' },
+  { label: 'updates', name: 'Updates' },
+  { label: 'forums', name: 'Forums' }
+]
 
 /** Whether the filter narrows anything at all. */
 export function isEmptyFilter(filter: MailFilter): boolean {
@@ -20,19 +48,17 @@ export function isEmptyFilter(filter: MailFilter): boolean {
 }
 
 /**
- * Everything the list can be narrowed by: what is known from the mail itself
- * (words, sender, dates, Gmail's marks, attachments) and what the model
- * answered. The second part is built from the questions being asked: a choice
- * can be filtered by its values, a date, a sum or a number by whether there is
- * one, and a yes-or-no question by yes.
+ * Everything the list can be narrowed by, apart from the search box above the
+ * list: what is known from the mail itself (where Gmail put it, the sender,
+ * dates, attachments) and what the model answered. The second part is built
+ * from the questions being asked: a choice can be filtered by its values, a
+ * date, a sum or a number by whether there is one, and a yes-or-no question
+ * by yes.
  */
 export function Filters(props: {
   definition: Definition
   filter: MailFilter
-  /** Messages matching the filter, or null while it is being counted. */
-  matching: number | null
   onChange: (filter: MailFilter) => void
-  onRefresh: () => void
 }) {
   const set = (changes: Partial<MailFilter>): void => props.onChange({ ...props.filter, ...changes })
 
@@ -73,81 +99,130 @@ export function Filters(props: {
   }
 
   return (
-    <section class="filters" aria-label="Filter mail">
-      <div class="filters__row">
-        <input
-          class="field field--grow"
-          type="search"
-          placeholder="Search subject, people and what the model wrote"
-          aria-label="Search"
-          value={props.filter.text ?? ''}
-          onInput={(event) => set({ text: event.currentTarget.value })}
-        />
+    <div class="filters__scroll" aria-label="Filter mail">
+      <header class="filters__head">
+        <h2>
+          <FilterIcon size={16} />
+          Filters
+        </h2>
+        <button
+          class="link"
+          disabled={isEmptyFilter({ ...props.filter, text: undefined })}
+          onClick={() => props.onChange({ text: props.filter.text })}
+        >
+          Clear
+        </button>
+      </header>
+
+      <nav class="places" aria-label="Gmail's marks">
+        <For each={PLACES}>
+          {(place) => (
+            <button
+              class="place"
+              aria-pressed={pressed(props.filter.label === place.label)}
+              title={place.label ? LABEL_LABELS[place.label] : undefined}
+              onClick={() => set({ label: place.label })}
+            >
+              {place.icon()}
+              {place.name}
+            </button>
+          )}
+        </For>
+      </nav>
+
+      <section class="fgroup">
+        <h3>
+          <InboxIcon size={15} />
+          Gmail tab
+        </h3>
+        <div class="picks" role="group" aria-label="Gmail tab">
+          <For each={TABS}>
+            {(tab) => (
+              <button
+                class="pick"
+                aria-pressed={pressed(props.filter.label === tab.label)}
+                onClick={() => set({ label: props.filter.label === tab.label ? undefined : tab.label })}
+              >
+                {tab.name}
+              </button>
+            )}
+          </For>
+        </div>
+      </section>
+
+      <section class="fgroup">
+        <h3>
+          <UserIcon size={15} />
+          From
+        </h3>
         <input
           class="field"
           type="search"
-          placeholder="From"
+          dir="auto"
+          placeholder="Name or address"
           aria-label="From"
           value={props.filter.from ?? ''}
           onInput={(event) => set({ from: event.currentTarget.value })}
         />
-        <select
-          class="field"
-          aria-label="Gmail mark"
-          value={props.filter.label ?? ''}
-          onChange={(event) =>
-            set({ label: (event.currentTarget.value || undefined) as MailLabel | undefined })
-          }
-        >
-          <option value="">All mail</option>
-          <For each={MAIL_LABELS}>{(label) => <option value={label}>{LABEL_LABELS[label]}</option>}</For>
-        </select>
-        <label class="filters__date">
-          From
+      </section>
+
+      <section class="fgroup">
+        <h3>
+          <CalendarIcon size={15} />
+          Dates
+        </h3>
+        <div class="dates">
+          <span aria-hidden="true">From</span>
           <input
             class="field"
             type="date"
+            aria-label="From this day"
             value={props.filter.after ?? ''}
             onInput={(event) => set({ after: event.currentTarget.value || undefined })}
           />
-        </label>
-        <label class="filters__date">
-          to
+          <span aria-hidden="true">To</span>
           <input
             class="field"
             type="date"
+            aria-label="To this day"
             value={props.filter.before ?? ''}
             onInput={(event) => set({ before: event.currentTarget.value || undefined })}
           />
-        </label>
-      </div>
+        </div>
+      </section>
 
       <For each={choices()}>
         {(field) => (
-          <div class="filters__row">
-            <span class="filters__name" dir="auto">
-              {field.name}
-            </span>
-            <div class="filters__group" role="group" aria-label={field.name}>
+          <section class="fgroup">
+            <h3 dir="auto">
+              <TagIcon size={15} />
+              <span class="fgroup__name">{field.name}</span>
+            </h3>
+            <div class="picks" role="group" aria-label={field.name}>
               <For each={field.options}>
                 {(option) => (
                   <button
-                    class="pick"
+                    class={`pick pick--${option.color}`}
                     dir="auto"
                     aria-pressed={pressed((condition(field.id).anyOf ?? []).includes(option.id))}
                     onClick={() => toggleOption(field.id, option.id)}
                   >
-                    {option.name}
+                    <span class="pick__dot" aria-hidden="true" />
+                    <span class="pick__name">{option.name}</span>
                   </button>
                 )}
               </For>
             </div>
-          </div>
+          </section>
         )}
       </For>
 
-      <div class="filters__row">
-        <div class="filters__group" role="group" aria-label="Has">
+      <section class="fgroup">
+        <h3>
+          <SparkleIcon size={15} />
+          Only with
+        </h3>
+        <div class="picks" role="group" aria-label="Only with">
           <For each={switches()}>
             {(field) => (
               <button
@@ -156,7 +231,7 @@ export function Filters(props: {
                 aria-pressed={pressed(switchedOn(field))}
                 onClick={() => flip(field)}
               >
-                {field.type === 'yesno' ? field.name : `Has ${field.name}`}
+                <span class="pick__name">{field.name}</span>
               </button>
             )}
           </For>
@@ -165,22 +240,10 @@ export function Filters(props: {
             aria-pressed={pressed(props.filter.hasAttachment === true)}
             onClick={() => set({ hasAttachment: !props.filter.hasAttachment })}
           >
-            Has attachments
+            Attachments
           </button>
         </div>
-
-        <span class="filters__count">
-          <Show when={props.matching !== null}>
-            {`${formatCount(props.matching ?? 0)} ${props.matching === 1 ? 'message' : 'messages'}`}
-          </Show>
-        </span>
-        <button class="link" onClick={() => props.onRefresh()}>
-          Refresh
-        </button>
-        <button class="link" disabled={isEmptyFilter(props.filter)} onClick={() => props.onChange({})}>
-          Clear
-        </button>
-      </div>
-    </section>
+      </section>
+    </div>
   )
 }

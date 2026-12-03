@@ -192,6 +192,16 @@ export function mailArrived(now = false): void {
   startAnalysis()
 }
 
+/**
+ * Stored mail is about to be deleted. Stops the run and any try in flight, so
+ * no answer is written about a message that is no longer there.
+ */
+export function stopForMailRemoval(): void {
+  stopRun()
+  cancelTry()
+  lastError = null
+}
+
 export function pauseAnalysis(): void {
   store().setPaused(true)
   stopRun()

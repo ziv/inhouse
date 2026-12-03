@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import type { AnalysisStatus, AnalyzedMessage } from '../../shared/analysis'
-import type { Definition } from '../../shared/schema'
+import type { Definition, OptionColor } from '../../shared/schema'
 import {
   DOWNLOAD_RATE_PER_MINUTE,
   type Account,
@@ -10,7 +10,24 @@ import {
 } from '../../shared/types'
 import { AnswerMarks, AnswerTexts, fieldsById } from './Answers'
 import { formatBytes, formatCount, formatTimeLeft, RANGE_SUMMARIES, senderName } from './format'
-import { ChipIcon, InboxIcon, ListIcon, MailIcon } from './icons'
+import {
+  ChartIcon,
+  ChipIcon,
+  InboxIcon,
+  ListIcon,
+  MailIcon,
+  PauseIcon,
+  PlayIcon,
+  PulseIcon,
+  RefreshIcon,
+  SparkleIcon
+} from './icons'
+
+interface Tally {
+  name: string
+  total: number
+  values: { name: string; count: number; color: OptionColor }[]
+}
 
 /** What is connected and how the download and the analysis of the mail are going. */
 export function Dashboard(props: {
@@ -29,33 +46,82 @@ export function Dashboard(props: {
     props.syncs.find((status) => status.accountId === account.id)
 
   /** The counted questions that have any answers yet, each with its values, most common first. */
-  const tallies = (): { name: string; values: { name: string; count: number }[] }[] =>
+  const tallies = (): Tally[] =>
     fieldsById(props.definition, props.definition.display.tallies).flatMap((field) => {
       if (field.type !== 'choice') return []
       const values = (props.analysis.tallies[field.id] ?? []).flatMap((entry) => {
         const option = field.options.find((candidate) => candidate.id === entry.optionId)
-        return option ? [{ name: option.name, count: entry.count }] : []
+        return option ? [{ name: option.name, count: entry.count, color: option.color }] : []
       })
-      return values.length > 0 ? [{ name: field.name, values }] : []
+      const total = values.reduce((sum, entry) => sum + entry.count, 0)
+      return total > 0 ? [{ name: field.name, total, values }] : []
     })
 
+  const downloaded = (): number => props.syncs.reduce((sum, status) => sum + status.downloaded, 0)
+  /** How much of the downloaded mail the model has been through, as a whole percentage. */
+  const share = (): string =>
+    props.analysis.total > 0
+      ? `${Math.floor((props.analysis.analyzed / props.analysis.total) * 100)}% of the mail`
+      : 'Nothing to analyze yet'
+
   return (
-    <main class="home">
-      <header class="home__header">
-        <h1>Inhouse</h1>
-      </header>
+    <main class="panel home">
+      <div class="home__inner">
+        <header class="page-head">
+          <span class="page-head__icon">
+            <PulseIcon size={20} />
+          </span>
+          <div>
+            <h1>Status</h1>
+            <p class="lead">What is connected, and how the work on your mail is going.</p>
+          </div>
+        </header>
 
-      <Show when={props.analysis.notice}>
-        {(notice) => (
-          <p class="notice" role="status">
-            {notice()}{' '}
-            <button class="link" onClick={() => void window.inhouse.dismissAnalysisNotice()}>
-              Dismiss
-            </button>
-          </p>
-        )}
-      </Show>
+        <Show when={props.analysis.notice}>
+          {(notice) => (
+            <p class="notice" role="status">
+              {notice()}{' '}
+              <button class="link" onClick={() => void window.inhouse.dismissAnalysisNotice()}>
+                Dismiss
+              </button>
+            </p>
+          )}
+        </Show>
 
+        <dl class="stats">
+          <div class="stat">
+            <dt>On this computer</dt>
+            <dd>
+              {formatCount(downloaded())}
+              <small>{downloaded() === 1 ? 'message' : 'messages'}</small>
+            </dd>
+          </div>
+          <div class="stat">
+            <dt>Analyzed</dt>
+            <dd>
+              {formatCount(props.analysis.analyzed)}
+              <small>{share()}</small>
+            </dd>
+          </div>
+          <div class="stat">
+            <dt>Pace</dt>
+            <dd>
+              {props.analysis.secondsPerMessage === null
+                ? '–'
+                : props.analysis.secondsPerMessage.toFixed(1)}
+              <small>
+                {props.analysis.secondsPerMessage === null
+                  ? 'measured while analyzing'
+                  : 'seconds a message'}
+              </small>
+            </dd>
+          </div>
+        </dl>
+
+        <h2 class="section">
+          <ListIcon size={16} />
+          Connections and progress
+        </h2>
       <ul class="rows">
         <For each={props.accounts}>
           {(account) => (
@@ -108,29 +174,60 @@ export function Dashboard(props: {
         />
       </ul>
 
-      <For each={tallies()}>
-        {(tally) => (
-          <ul class="tally" aria-label={`Messages by ${tally.name}`}>
-            <li class="tally__name">{tally.name}</li>
-            <For each={tally.values}>
-              {(entry) => (
-                <li class="tally__item" dir="auto">
-                  {entry.name} <strong>{formatCount(entry.count)}</strong>
-                </li>
+        <Show when={tallies().length > 0}>
+          <h2 class="section">
+            <ChartIcon size={16} />
+            Answers so far
+          </h2>
+          <div class="tallies">
+            <For each={tallies()}>
+              {(tally) => (
+                <section class="tally" aria-label={`Messages by ${tally.name}`}>
+                  <h3 class="tally__name" dir="auto">
+                    {tally.name}
+                  </h3>
+                  {/* One strip for the whole question, a piece for each answer. */}
+                  <div class="tally__bar" aria-hidden="true">
+                    <For each={tally.values}>
+                      {(entry) => (
+                        <span
+                          class={`tally__piece tone--${entry.color}`}
+                          style={{ width: `${(entry.count / tally.total) * 100}%` }}
+                        />
+                      )}
+                    </For>
+                  </div>
+                  <ul class="tally__list">
+                    <For each={tally.values}>
+                      {(entry) => (
+                        <li class={`tally__item tone--${entry.color}`}>
+                          <span class="tally__dot" aria-hidden="true" />
+                          <span class="tally__label" dir="auto">
+                            {entry.name}
+                          </span>
+                          <strong>{formatCount(entry.count)}</strong>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </section>
               )}
             </For>
-          </ul>
-        )}
-      </For>
+          </div>
+        </Show>
 
-      <Show when={props.recent.length > 0}>
-        <h2 class="home__section">Latest results</h2>
-        <ul class="results">
-          <For each={props.recent}>
-            {(message) => <Result message={message} definition={props.definition} />}
-          </For>
-        </ul>
-      </Show>
+        <Show when={props.recent.length > 0}>
+          <h2 class="section">
+            <SparkleIcon size={16} />
+            Latest answers
+          </h2>
+          <ul class="results">
+            <For each={props.recent}>
+              {(message) => <Result message={message} definition={props.definition} />}
+            </For>
+          </ul>
+        </Show>
+      </div>
     </main>
   )
 }
@@ -142,11 +239,11 @@ function Result(props: { message: AnalyzedMessage; definition: Definition }) {
     fieldsById(props.definition, [props.definition.display.listSummary ?? ''])
   return (
     <li class="result">
-      <AnswerMarks fields={shown()} answers={props.message.answers} />
-      <AnswerTexts fields={summary()} answers={props.message.answers} />
       <p class="result__source" dir="auto">
-        {props.message.subject ?? '(no subject)'} · {senderName(props.message.from)}
+        <strong>{senderName(props.message.from)}</strong> · {props.message.subject ?? '(no subject)'}
       </p>
+      <AnswerTexts fields={summary()} answers={props.message.answers} />
+      <AnswerMarks fields={shown()} answers={props.message.answers} />
     </li>
   )
 }
@@ -169,7 +266,7 @@ function ProgressRow(props: {
   onResume: () => void
 }) {
   return (
-    <li class="row">
+    <li class="row" data-failed={props.view.failed ? 'true' : 'false'}>
       <span class="row__icon">{props.icon}</span>
       <span class="row__body">
         <span class={props.view.failed ? 'row__text row__text--danger' : 'row__text'}>
@@ -190,12 +287,16 @@ function ProgressRow(props: {
         </Show>
       </span>
       <Show when={props.view.action === 'pause'}>
-        <button class="button button--quiet" onClick={() => props.onPause()}>
+        <button class="button button--ghost" onClick={() => props.onPause()}>
+          <PauseIcon size={16} />
           Pause
         </button>
       </Show>
       <Show when={props.view.action === 'resume' || props.view.action === 'retry'}>
         <button class="button" onClick={() => props.onResume()}>
+          <Show when={props.view.action === 'retry'} fallback={<PlayIcon size={16} />}>
+            <RefreshIcon size={16} />
+          </Show>
           {props.view.action === 'retry' ? 'Try again' : 'Resume'}
         </button>
       </Show>

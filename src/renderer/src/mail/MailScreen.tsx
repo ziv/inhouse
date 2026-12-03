@@ -7,7 +7,8 @@ import type {
 } from '../../../shared/mail'
 import type { Definition } from '../../../shared/schema'
 import { AnswerMarks, fieldsById, summaryOf } from '../Answers'
-import { formatListDate, senderName } from '../format'
+import { avatarOf, formatCount, formatListDate, senderName } from '../format'
+import { FilterIcon, InboxIcon, PaperclipIcon, RefreshIcon, SearchIcon } from '../icons'
 import { Chat } from './Chat'
 import { Filters, isEmptyFilter } from './Filters'
 import { Reader } from './Reader'
@@ -16,11 +17,19 @@ import { Reader } from './Reader'
 const FILTER_DELAY_MS = 200
 /** The next page is fetched when the list is scrolled this close to its end. */
 const LOAD_MORE_WITHIN_PX = 400
+/** Neither the list nor the conversation can be dragged smaller than this. */
+const MIN_PANE_PX = 170
+const CHAT_HEIGHT_KEY = 'inhouse.chatHeight'
+
+function storedChatHeight(): number | null {
+  const value = Number(localStorage.getItem(CHAT_HEIGHT_KEY))
+  return Number.isFinite(value) && value >= MIN_PANE_PX ? value : null
+}
 
 /**
- * The downloaded mail: filters on top, the matching messages on the left, the
- * open message on the right, and questions to the model at the bottom.
- * Read-only throughout.
+ * The downloaded mail: what to show on the left, the matching messages on the
+ * right, and the conversation with the model under them. A message that is
+ * opened takes the place of the list until it is closed. Read-only throughout.
  */
 export function MailScreen(props: { definition: Definition }) {
   const chips = () => fieldsById(props.definition, props.definition.display.listChips)
@@ -31,6 +40,13 @@ export function MailScreen(props: { definition: Definition }) {
   const [matching, setMatching] = createSignal<number | null>(null)
   const [loading, setLoading] = createSignal(true)
   const [open, setOpen] = createSignal<MailDetail | null>(null)
+  const [showFilters, setShowFilters] = createSignal(true)
+  /** Height of the conversation once it has been dragged; until then the stylesheet decides. */
+  const [chatHeight, setChatHeight] = createSignal<number | null>(storedChatHeight())
+
+  let screen: HTMLElement | undefined
+  let column: HTMLDivElement | undefined
+  let list: HTMLDivElement | undefined
 
   /** Counts filter changes, so a slow answer to an old filter is not shown over a newer one. */
   let generation = 0
@@ -78,103 +94,253 @@ export function MailScreen(props: { definition: Definition }) {
     if (message) setOpen(message)
   }
 
-  const isOpen = (item: MailListItem): boolean =>
-    open()?.id === item.id && open()?.accountId === item.accountId
+  const rowOf = (message: { id: string }): HTMLElement | null =>
+    list?.querySelector<HTMLElement>(`[data-id="${CSS.escape(message.id)}"]`) ?? null
 
-  /** Arrow keys move through the list the way they do in any mail program. */
+  /** Back to the list, at the message that was being read. */
+  function close(): void {
+    const was = open()
+    setOpen(null)
+    // The list can only take focus again once it is no longer covered.
+    if (was) {
+      setTimeout(() => {
+        const row = rowOf(was)
+        row?.scrollIntoView({ block: 'nearest' })
+        row?.focus()
+      })
+    }
+  }
+
+  /** Where the open message is in the list, or -1. */
+  const openAt = (): number => {
+    const message = open()
+    return message
+      ? items().findIndex((item) => item.id === message.id && item.accountId === message.accountId)
+      : -1
+  }
+  /** Opens the message before (-1) or after (1) the one being read. */
+  const step = (by: -1 | 1): (() => void) | undefined => {
+    const target = openAt() < 0 ? undefined : items()[openAt() + by]
+    return target ? () => void read(target) : undefined
+  }
+
+  /** In the list, the arrow keys move from one message to the next; Return opens one. */
   function onListKey(event: KeyboardEvent): void {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const rows = [...(list?.querySelectorAll<HTMLElement>('.mail-row') ?? [])]
+    if (rows.length === 0) return
     event.preventDefault()
-    const list = items()
-    const at = list.findIndex(isOpen)
+    const at = rows.indexOf(document.activeElement as HTMLElement)
     const to = event.key === 'ArrowDown' ? at + 1 : at - 1
-    const target = list[Math.max(0, Math.min(list.length - 1, to))]
-    if (!target) return
-    void read(target)
-    const row = (event.currentTarget as HTMLElement).querySelector(`[data-id="${CSS.escape(target.id)}"]`)
-    row?.scrollIntoView({ block: 'nearest' })
+    rows[Math.max(0, Math.min(rows.length - 1, to))]?.focus()
   }
 
   function onListScroll(event: Event): void {
-    const list = event.currentTarget as HTMLElement
-    if (list.scrollHeight - list.scrollTop - list.clientHeight < LOAD_MORE_WITHIN_PX) void loadMore()
+    const target = event.currentTarget as HTMLElement
+    if (target.scrollHeight - target.scrollTop - target.clientHeight < LOAD_MORE_WITHIN_PX) {
+      void loadMore()
+    }
+  }
+
+  /** Escape closes the open message, from wherever in the screen the keyboard is. */
+  function onKey(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !open() || event.defaultPrevented) return
+    // Not while this screen is hidden behind another, or a question is being asked on top of it.
+    if (!screen || screen.offsetParent === null || document.querySelector('dialog[open]')) return
+    event.preventDefault()
+    close()
+  }
+  window.addEventListener('keydown', onKey)
+  onCleanup(() => window.removeEventListener('keydown', onKey))
+
+  /** Dragging the gap between the list and the conversation gives one of them more room. */
+  function startResize(event: PointerEvent): void {
+    if (!column) return
+    event.preventDefault()
+    const handle = event.currentTarget as HTMLElement
+    handle.setPointerCapture(event.pointerId)
+    const bounds = column.getBoundingClientRect()
+    let height = chatHeight()
+    const move = (moved: PointerEvent): void => {
+      const wanted = bounds.bottom - moved.clientY
+      height = Math.round(Math.max(MIN_PANE_PX, Math.min(bounds.height - MIN_PANE_PX, wanted)))
+      setChatHeight(height)
+    }
+    const stop = (): void => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', stop)
+      handle.removeEventListener('pointercancel', stop)
+      if (height !== null) localStorage.setItem(CHAT_HEIGHT_KEY, String(height))
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', stop)
+    handle.addEventListener('pointercancel', stop)
+  }
+
+  /** Back to the height the stylesheet gives the conversation. */
+  function resetResize(): void {
+    setChatHeight(null)
+    localStorage.removeItem(CHAT_HEIGHT_KEY)
+  }
+
+  /** How many separate things the list is narrowed by, shown on the button that hides them. */
+  const conditions = (): number => {
+    const { fields, text: _text, ...rest } = filter()
+    return (
+      Object.keys(fields ?? {}).length +
+      Object.values(rest).filter((value) => value !== undefined && value !== false && value !== '').length
+    )
+  }
+
+  const count = (): string => {
+    const found = matching()
+    if (found === null) return ''
+    return `${formatCount(found)} ${found === 1 ? 'message' : 'messages'}`
   }
 
   // After setup has finished, so the first load does not write state while this is being set up.
   queueMicrotask(() => void load())
 
   return (
-    <main class="mail">
-      <Filters
-        definition={props.definition}
-        filter={filter()}
-        matching={matching()}
-        onChange={changeFilter}
-        onRefresh={() => void load()}
-      />
+    <main class="mail" ref={screen}>
+      <aside class="panel filters" hidden={!showFilters()}>
+        <Filters definition={props.definition} filter={filter()} onChange={changeFilter} />
+      </aside>
 
-      <div class="mail__panes">
-        <div class="mail__list" tabindex="0" onKeyDown={onListKey} onScroll={onListScroll}>
-          <Show when={!loading() && items().length === 0}>
-            <p class="mail__empty">
-              {isEmptyFilter(filter())
-                ? 'No mail has been downloaded yet. The Status tab shows how the download is going.'
-                : 'No messages match these filters.'}
-            </p>
-          </Show>
-          <For each={items()}>
-            {(item) => (
+      <div class="mail__column" ref={column}>
+        <section class="panel mail__stage">
+          <div class="mail__browse" inert={open() !== null}>
+            <header class="toolbar">
               <button
-                class="mail-row"
-                data-id={item.id}
-                data-open={isOpen(item) ? 'true' : 'false'}
-                data-unread={item.unread ? 'true' : 'false'}
-                onClick={() => void read(item)}
+                class="icon-button"
+                aria-pressed={showFilters() ? 'true' : 'false'}
+                aria-label={showFilters() ? 'Hide the filters' : 'Show the filters'}
+                title={showFilters() ? 'Hide the filters' : 'Show the filters'}
+                onClick={() => setShowFilters(!showFilters())}
               >
-                <span class="mail-row__top">
-                  <span class="mail-row__from" dir="auto">
-                    {item.sent ? 'You' : senderName(item.from)}
-                  </span>
-                  <span class="mail-row__date">
-                    {item.hasAttachment ? '📎 ' : ''}
-                    {formatListDate(item.receivedAt)}
-                  </span>
-                </span>
-                <span class="mail-row__subject" dir="auto">
-                  {item.subject ?? '(no subject)'}
-                </span>
-                <span class="mail-row__preview" dir="auto">
-                  {summaryOf(props.definition, item.answers) ?? item.snippet}
-                </span>
-                <Show when={item.answers}>
-                  {(answers) => <AnswerMarks fields={chips()} answers={answers()} />}
+                <FilterIcon />
+                <Show when={!showFilters() && conditions() > 0}>
+                  <span class="icon-button__count">{conditions()}</span>
                 </Show>
               </button>
-            )}
-          </For>
-        </div>
+              <label class="search">
+                <SearchIcon size={16} />
+                <input
+                  type="search"
+                  placeholder="Search subject, people and what the model wrote"
+                  aria-label="Search"
+                  value={filter().text ?? ''}
+                  onInput={(event) => changeFilter({ ...filter(), text: event.currentTarget.value })}
+                />
+              </label>
+              <span class="toolbar__count">{count()}</span>
+              <button
+                class="icon-button"
+                aria-label="Refresh the list"
+                title="Refresh the list"
+                onClick={() => void load()}
+              >
+                <RefreshIcon />
+              </button>
+            </header>
 
-        <div class="mail__reader">
-          <Show
-            when={open()}
-            fallback={<p class="mail__empty">Choose a message to read it.</p>}
-          >
+            <div class="mail__list" ref={list} onKeyDown={onListKey} onScroll={onListScroll}>
+              <Show when={!loading() && items().length === 0}>
+                <div class="empty">
+                  <span class="empty__icon">
+                    <InboxIcon size={22} />
+                  </span>
+                  <p>
+                    {isEmptyFilter(filter())
+                      ? 'No mail has been downloaded yet. Status shows how the download is going.'
+                      : 'No messages match these filters.'}
+                  </p>
+                  <Show when={!isEmptyFilter(filter())}>
+                    <button class="button" onClick={() => changeFilter({})}>
+                      Clear the filters
+                    </button>
+                  </Show>
+                </div>
+              </Show>
+              <For each={items()}>
+                {(item) => {
+                  const avatar = avatarOf(item.sent ? null : item.from)
+                  return (
+                    <button
+                      class="mail-row"
+                      data-id={item.id}
+                      data-unread={item.unread ? 'true' : 'false'}
+                      onClick={() => void read(item)}
+                    >
+                      <span class={`avatar avatar--${avatar.tone}`} aria-hidden="true">
+                        {avatar.letter}
+                      </span>
+                      <span class="mail-row__body">
+                        <span class="mail-row__top">
+                          <span class="mail-row__from" dir="auto">
+                            {item.sent ? 'You' : senderName(item.from)}
+                          </span>
+                          <span class="mail-row__subject" dir="auto">
+                            {item.subject ?? '(no subject)'}
+                          </span>
+                          <span class="mail-row__date">
+                            <Show when={item.hasAttachment}>
+                              <PaperclipIcon size={13} />
+                            </Show>
+                            {formatListDate(item.receivedAt)}
+                          </span>
+                        </span>
+                        <span class="mail-row__bottom">
+                          <span class="mail-row__preview" dir="auto">
+                            {summaryOf(props.definition, item.answers) ?? item.snippet}
+                          </span>
+                          <Show when={item.answers}>
+                            {(answers) => <AnswerMarks fields={chips()} answers={answers()} />}
+                          </Show>
+                        </span>
+                      </span>
+                    </button>
+                  )
+                }}
+              </For>
+            </div>
+          </div>
+
+          <Show when={open()}>
             {(message) => (
               <Reader
                 message={message()}
                 definition={props.definition}
-                onClose={() => setOpen(null)}
+                position={
+                  openAt() < 0 || matching() === null
+                    ? null
+                    : `${formatCount(openAt() + 1)} of ${formatCount(matching() ?? 0)}`
+                }
+                onNewer={step(-1)}
+                onOlder={step(1)}
+                onClose={close}
               />
             )}
           </Show>
-        </div>
-      </div>
+        </section>
 
-      <Chat
-        filter={filter()}
-        matching={matching()}
-        open={open() ? { accountId: open()!.accountId, id: open()!.id } : null}
-      />
+        <div
+          class="mail__resize"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Drag to resize the conversation"
+          title="Drag to resize. Double-click to reset."
+          onPointerDown={startResize}
+          onDblClick={resetResize}
+        />
+
+        <Chat
+          filter={filter()}
+          matching={matching()}
+          open={open() ? { accountId: open()!.accountId, id: open()!.id } : null}
+          height={chatHeight()}
+        />
+      </div>
     </main>
   )
 }

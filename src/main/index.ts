@@ -10,10 +10,10 @@ const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL
 
 function createWindow(): void {
   const window = new BrowserWindow({
-    width: 1100,
-    height: 720,
-    minWidth: 720,
-    minHeight: 540,
+    width: 1240,
+    height: 820,
+    minWidth: 760,
+    minHeight: 560,
     show: false,
     title: 'Inhouse',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',

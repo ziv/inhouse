@@ -1,17 +1,24 @@
 import { BrowserWindow, ipcMain, powerSaveBlocker } from 'electron'
 import { IPC, SYNC_RANGES, type SyncRange, type SyncStatus } from '../../shared/types'
 import { listAccounts } from '../accounts/store'
-import { mailArrived } from '../analysis/ipc'
+import { broadcastAnalysis, mailArrived, stopForMailRemoval } from '../analysis/ipc'
 import { appDatabase } from '../db/app'
 import { createGmailClient } from '../providers/gmail/client'
 import { SignInRequiredError } from '../providers/gmail/oauth'
 import { accessTokenProvider } from '../providers/gmail/tokens'
-import { rangeStart } from './range'
+import { rangeStart, widened } from '../../shared/range'
 import { MailStore, type SyncRecord } from './store'
 import { runSync } from './sync'
 
 /** At most this often, the renderer is told about progress. */
 const PROGRESS_INTERVAL_MS = 250
+
+/**
+ * A check for new mail starts this long before the newest stored message, in
+ * seconds. Gmail's search is by day in places and mail can be filed a little
+ * late; listing a day twice costs next to nothing, since known mail is skipped.
+ */
+const NEW_MAIL_OVERLAP_S = 24 * 60 * 60
 
 let mailStore: MailStore | null = null
 
@@ -32,7 +39,9 @@ function toStatus(record: SyncRecord): SyncStatus {
     paused: record.paused,
     error: record.error,
     needsSignIn: record.needsSignIn,
-    ...store().counts(record.accountId)
+    ...store().counts(record.accountId),
+    since: record.afterEpoch === null ? null : record.afterEpoch * 1000,
+    checkedAt: record.finishedAt
   }
 }
 
@@ -105,6 +114,21 @@ export function deleteMailFor(accountId: string): void {
   store().deleteAccount(accountId)
 }
 
+/** Looks for mail that arrived after the newest stored message of a mailbox. */
+function checkNewMail(accountId: string): void {
+  const record = store().getSync(accountId)
+  // A download still under way finds the new mail by itself.
+  if (!record || record.phase !== 'done' || running.has(accountId)) return
+  const newest = store().newestDate(accountId)
+  let listAfter = newest === null ? null : Math.floor(newest / 1000) - NEW_MAIL_OVERLAP_S
+  // Never further back than the range itself.
+  if (listAfter !== null && record.afterEpoch !== null) {
+    listAfter = Math.max(listAfter, record.afterEpoch)
+  }
+  store().beginNewMailCheck(accountId, listAfter, Date.now())
+  launch(accountId)
+}
+
 /** Continues downloads that were cut off by the app closing. Paused ones stay paused. */
 export function resumeInterruptedSyncs(): void {
   const accountIds = new Set(listAccounts().map((account) => account.id))
@@ -128,9 +152,29 @@ export function registerMailIpcHandlers(): void {
     stop(account.id)
     running.delete(account.id)
     const now = new Date()
-    store().beginSync(account.id, range as SyncRange, rangeStart(range as SyncRange, now), now.getTime())
+    const target = widened(
+      store().getSync(account.id),
+      range as SyncRange,
+      rangeStart(range as SyncRange, now)
+    )
+    store().beginSync(account.id, target.range, target.afterEpoch, now.getTime())
     launch(account.id)
     return toStatus(store().getSync(account.id)!)
+  })
+
+  ipcMain.handle(IPC.checkNewMail, (_event, accountId: unknown): void => {
+    const ids =
+      typeof accountId === 'string' ? [accountId] : listAccounts().map((account) => account.id)
+    for (const id of ids) checkNewMail(id)
+  })
+
+  ipcMain.handle(IPC.clearMail, (): void => {
+    // Nothing may be written about the mail once it is gone.
+    for (const controller of running.values()) controller.abort()
+    running.clear()
+    stopForMailRemoval()
+    store().clearAll()
+    broadcastAnalysis()
   })
 
   ipcMain.handle(IPC.pauseSync, (_event, accountId: unknown): void => {

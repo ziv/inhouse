@@ -14,6 +14,14 @@ import {
   type TextLanguage
 } from '../../../shared/schema'
 import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  CopyIcon,
+  PlusIcon,
+  TrashIcon
+} from '../icons'
+import {
   duplicateField,
   FIELD_TYPE_NAMES,
   moved,
@@ -106,7 +114,7 @@ export function Questions(props: {
                   disabled={index() === 0}
                   onClick={() => move(id, -1)}
                 >
-                  ↑
+                  <ChevronUpIcon size={16} />
                 </button>
                 <button
                   class="icon-button"
@@ -115,7 +123,7 @@ export function Questions(props: {
                   disabled={index() === ids().length - 1}
                   onClick={() => move(id, 1)}
                 >
-                  ↓
+                  <ChevronDownIcon size={16} />
                 </button>
               </li>
             )}
@@ -126,6 +134,7 @@ export function Questions(props: {
           disabled={props.draft.fields.length >= LIMITS.maxFields}
           onClick={add}
         >
+          <PlusIcon size={16} />
           Add a question
         </button>
         <p class="hint">
@@ -377,9 +386,11 @@ function FieldEditor(props: {
           disabled={props.draft.fields.length >= LIMITS.maxFields}
           onClick={duplicate}
         >
+          <CopyIcon size={16} />
           Duplicate
         </button>
-        <button class="button" disabled={props.draft.fields.length <= 1} onClick={remove}>
+        <button class="button button--quiet" disabled={props.draft.fields.length <= 1} onClick={remove}>
+          <TrashIcon size={16} />
           Delete this question
         </button>
       </div>
@@ -424,14 +435,20 @@ function OptionsEditor(props: { field: ChoiceField; onChange: (options: Option[]
                 value={option(id)?.hint ?? ''}
                 onInput={(event) => change(id, { hint: event.currentTarget.value })}
               />
-              <select
-                class="field"
-                aria-label="Colour"
-                value={option(id)?.color ?? 'gray'}
-                onChange={(event) => change(id, { color: event.currentTarget.value as OptionColor })}
-              >
-                <For each={OPTION_COLORS}>{(color) => <option value={color}>{color}</option>}</For>
-              </select>
+              <span class="tones" role="group" aria-label="Colour">
+                <For each={OPTION_COLORS}>
+                  {(color: OptionColor) => (
+                    <button
+                      class={`tones__tone tone--${color}`}
+                      type="button"
+                      title={color}
+                      aria-label={color}
+                      aria-pressed={(option(id)?.color ?? 'gray') === color ? 'true' : 'false'}
+                      onClick={() => change(id, { color })}
+                    />
+                  )}
+                </For>
+              </span>
               <label class="check" title="For an answer that means there is nothing to see">
                 <input
                   type="checkbox"
@@ -446,7 +463,7 @@ function OptionsEditor(props: { field: ChoiceField; onChange: (options: Option[]
                 disabled={index() === 0}
                 onClick={() => move(id, -1)}
               >
-                ↑
+                <ChevronUpIcon size={16} />
               </button>
               <button
                 class="icon-button"
@@ -454,7 +471,7 @@ function OptionsEditor(props: { field: ChoiceField; onChange: (options: Option[]
                 disabled={index() === ids().length - 1}
                 onClick={() => move(id, 1)}
               >
-                ↓
+                <ChevronDownIcon size={16} />
               </button>
               <button
                 class="icon-button"
@@ -463,7 +480,7 @@ function OptionsEditor(props: { field: ChoiceField; onChange: (options: Option[]
                 disabled={props.field.options.length <= LIMITS.minOptions}
                 onClick={() => props.onChange(props.field.options.filter((current) => current.id !== id))}
               >
-                ×
+                <CloseIcon size={16} />
               </button>
             </li>
           )}
@@ -479,6 +496,7 @@ function OptionsEditor(props: { field: ChoiceField; onChange: (options: Option[]
           ])
         }
       >
+        <PlusIcon size={16} />
         Add an answer
       </button>
       <p class="hint">

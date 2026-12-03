@@ -1,4 +1,5 @@
 import { createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import type { AnalysisStatus } from '../../../shared/analysis'
 import { DEFAULT_DEFINITION } from '../../../shared/default-definition'
 import {
@@ -11,6 +12,19 @@ import {
 } from '../../../shared/schema'
 import type { Account, SyncStatus } from '../../../shared/types'
 import { formatCount, formatDuration } from '../format'
+import {
+  ChatIcon,
+  ChipIcon,
+  DownloadIcon,
+  FileIcon,
+  FlaskIcon,
+  InboxIcon,
+  ListIcon,
+  PaletteIcon,
+  RefreshIcon,
+  UploadIcon
+} from '../icons'
+import { Appearance } from './Appearance'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Conversation } from './Conversation'
 import { Mailboxes } from './Mailboxes'
@@ -19,15 +33,17 @@ import { PromptSection } from './PromptSection'
 import { Questions } from './Questions'
 import { TrySection } from './TrySection'
 
-const SECTIONS = [
-  { id: 'questions', name: 'Questions', about: 'What the model is asked about every message, and how each question is answered.' },
-  { id: 'prompt', name: 'Prompt', about: 'The instructions around the questions, and how much of a message the model reads.' },
-  { id: 'try', name: 'Try it', about: 'See what the questions give on real messages before saving them.' },
-  { id: 'conversation', name: 'Conversation', about: 'How questions you ask about the mail are answered.' },
-  { id: 'model', name: 'Model', about: 'The local model that reads the mail.' },
-  { id: 'mailboxes', name: 'Mailboxes', about: 'The mailboxes Inhouse reads.' }
-] as const
-type SectionId = (typeof SECTIONS)[number]['id']
+type SectionId = 'questions' | 'prompt' | 'try' | 'conversation' | 'model' | 'mailboxes' | 'appearance'
+
+const SECTIONS: readonly { id: SectionId; name: string; about: string; icon: (size: number) => JSX.Element }[] = [
+  { id: 'questions', name: 'Questions', about: 'What the model is asked about every message, and how each question is answered.', icon: (size) => <ListIcon size={size} /> },
+  { id: 'prompt', name: 'Prompt', about: 'The instructions around the questions, and how much of a message the model reads.', icon: (size) => <FileIcon size={size} /> },
+  { id: 'try', name: 'Try it', about: 'See what the questions give on real messages before saving them.', icon: (size) => <FlaskIcon size={size} /> },
+  { id: 'conversation', name: 'Conversation', about: 'How questions you ask about the mail are answered.', icon: (size) => <ChatIcon size={size} /> },
+  { id: 'model', name: 'Model', about: 'The local model that reads the mail.', icon: (size) => <ChipIcon size={size} /> },
+  { id: 'mailboxes', name: 'Mailboxes', about: 'The mailboxes Inhouse reads.', icon: (size) => <InboxIcon size={size} /> },
+  { id: 'appearance', name: 'Appearance', about: 'Light or dark, and the colour of the window.', icon: (size) => <PaletteIcon size={size} /> }
+]
 
 /** The sections that edit the questions, which share one draft and one Save. */
 const EDITING: readonly SectionId[] = ['questions', 'prompt', 'try']
@@ -188,7 +204,7 @@ export function Settings(props: {
 
   return (
     <main class="settings">
-      <nav class="settings__nav" aria-label="Settings">
+      <nav class="panel settings__nav" aria-label="Settings">
         <For each={SECTIONS}>
           {(item) => (
             <button
@@ -196,7 +212,8 @@ export function Settings(props: {
               aria-current={section() === item.id ? 'page' : undefined}
               onClick={() => setSection(item.id)}
             >
-              {item.name}
+              {item.icon(17)}
+              <span class="settings__name">{item.name}</span>
               <Show when={EDITING.includes(item.id) && dirty() && item.id === 'questions'}>
                 <span class="settings__dot" title="Unsaved changes" />
               </Show>
@@ -205,22 +222,30 @@ export function Settings(props: {
         </For>
       </nav>
 
-      <div class="settings__main">
+      <div class="panel settings__main">
         <div class="settings__scroll">
-          <header class="settings__header">
-            <div>
+          <header class="page-head">
+            <span class="page-head__icon">{current().icon(20)}</span>
+            <div class="page-head__text">
               <h1>{current().name}</h1>
               <p class="lead">{current().about}</p>
             </div>
             <Show when={section() === 'questions'}>
               <div class="settings__tools">
-                <button class="link" onClick={() => void importDraft()}>
-                  Import…
+                <button class="button button--ghost" onClick={() => void importDraft()}>
+                  <DownloadIcon size={16} />
+                  Import
                 </button>
-                <button class="link" disabled={tidy() === null} onClick={() => void exportDraft()}>
-                  Export…
+                <button
+                  class="button button--ghost"
+                  disabled={tidy() === null}
+                  onClick={() => void exportDraft()}
+                >
+                  <UploadIcon size={16} />
+                  Export
                 </button>
-                <button class="link" onClick={useBuiltIn}>
+                <button class="button button--ghost" onClick={useBuiltIn}>
+                  <RefreshIcon size={16} />
                   Built-in questions
                 </button>
               </div>
@@ -251,6 +276,9 @@ export function Settings(props: {
             </Match>
             <Match when={section() === 'mailboxes'}>
               <Mailboxes accounts={props.accounts} syncs={props.syncs} onChanged={props.onChanged} />
+            </Match>
+            <Match when={section() === 'appearance'}>
+              <Appearance />
             </Match>
           </Switch>
         </div>

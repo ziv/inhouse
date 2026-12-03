@@ -1,20 +1,33 @@
 import { createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import type { AnalysisStatus, AnalyzedMessage } from '../../shared/analysis'
 import type { Definition } from '../../shared/schema'
 import type { Account, InstalledModel, SyncStatus } from '../../shared/types'
 import { ConnectWizard } from './ConnectWizard'
 import { Dashboard } from './Dashboard'
+import { formatCount } from './format'
 import { HistorySetup } from './HistorySetup'
+import { LogoIcon, MailIcon, MoonIcon, PulseIcon, SlidersIcon, SunIcon } from './icons'
 import { MailScreen } from './mail/MailScreen'
 import { ModelSetup } from './ModelSetup'
 import { Settings } from './settings/Settings'
+import { isDark, toggleDark } from './theme'
 
 type Screen = 'mail' | 'status' | 'settings'
-const SCREENS: readonly { id: Screen; name: string }[] = [
-  { id: 'mail', name: 'Mail' },
-  { id: 'status', name: 'Status' },
-  { id: 'settings', name: 'Settings' }
+const SCREENS: readonly { id: Screen; name: string; icon: () => JSX.Element }[] = [
+  { id: 'mail', name: 'Mail', icon: () => <MailIcon /> },
+  { id: 'status', name: 'Status', icon: () => <PulseIcon /> },
+  { id: 'settings', name: 'Settings', icon: () => <SlidersIcon /> }
 ]
+
+/** macOS draws its window buttons over the top-left corner; the bar leaves room for them. */
+const ON_MAC = navigator.userAgent.includes('Mac')
+
+/** Background work worth a glance from any screen. */
+interface Activity {
+  text: string
+  state: 'working' | 'failed'
+}
 
 interface SetupState {
   accounts: Account[]
@@ -89,7 +102,6 @@ export function App() {
 
   void reload()
 
-
   /** Setup is finished: there is a mailbox, a model, and a range for every mailbox. */
   const ready = (): boolean => {
     const current = state()
@@ -102,11 +114,48 @@ export function App() {
   const needsRange = (current: SetupState): Account | undefined =>
     current.accounts.find((account) => !current.syncs.some((s) => s.accountId === account.id))
 
+  /** What is being downloaded or analyzed right now, or what stopped; null when all is quiet. */
+  const activity = (): Activity | null => {
+    const current = state()
+    if (!current) return null
+    const failed = current.syncs.find((sync) => !sync.running && sync.error)
+    if (failed) return { text: 'Download stopped', state: 'failed' }
+    if (current.analysis.error && !current.analysis.running) {
+      return { text: 'Analysis stopped', state: 'failed' }
+    }
+    const sync = current.syncs.find((candidate) => candidate.running)
+    if (sync) {
+      return {
+        text:
+          sync.phase === 'listing'
+            ? 'Finding messages…'
+            : `Downloading ${formatCount(sync.downloaded)} of ${formatCount(sync.found)}`,
+        state: 'working'
+      }
+    }
+    if (current.analysis.running) {
+      return {
+        text: `Analyzing ${formatCount(current.analysis.analyzed)} of ${formatCount(current.analysis.total)}`,
+        state: 'working'
+      }
+    }
+    return null
+  }
+
   // Setup is three steps, each skipped once it is done: a mailbox, a model, a history range.
   return (
-    <div class="app">
-      <div class="titlebar">
-        <Show when={ready()}>
+    <div class="app" data-platform={ON_MAC ? 'mac' : 'other'}>
+      {/* The strip along the top is also what the window is dragged by. */}
+      <header class="topbar">
+        <Show
+          when={ready()}
+          fallback={
+            <span class="brand">
+              <LogoIcon size={20} />
+              Inhouse
+            </span>
+          }
+        >
           <nav class="tabs" aria-label="Screens">
             <For each={SCREENS}>
               {(item) => (
@@ -115,13 +164,38 @@ export function App() {
                   aria-current={screen() === item.id ? 'page' : undefined}
                   onClick={() => setScreen(item.id)}
                 >
+                  {item.icon()}
                   {item.name}
                 </button>
               )}
             </For>
           </nav>
         </Show>
-      </div>
+        <span class="topbar__space" />
+        <Show when={ready() && activity()}>
+          {(found) => (
+            <button
+              class="activity"
+              data-state={found().state}
+              title="Open Status"
+              onClick={() => setScreen('status')}
+            >
+              <span class="activity__mark" aria-hidden="true" />
+              {found().text}
+            </button>
+          )}
+        </Show>
+        <button
+          class="icon-button topbar__button"
+          title={isDark() ? 'Switch to light' : 'Switch to dark'}
+          aria-label={isDark() ? 'Switch to light' : 'Switch to dark'}
+          onClick={toggleDark}
+        >
+          <Show when={isDark()} fallback={<MoonIcon />}>
+            <SunIcon />
+          </Show>
+        </button>
+      </header>
       <Show when={state()}>
         {(current) => (
           <Switch>

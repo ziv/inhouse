@@ -99,6 +99,24 @@ export function senderName(from: string | null): string {
   return name || from.replace(/[<>]/g, '').trim()
 }
 
+/** The colours a sender's circle can have. Names of the chip colours in the stylesheet. */
+const AVATAR_TONES = ['blue', 'green', 'amber', 'red', 'purple'] as const
+export type AvatarTone = (typeof AVATAR_TONES)[number] | 'accent'
+
+/**
+ * The circle shown next to a message: the first letter of who sent it, in a
+ * colour that is always the same for the same sender. Null is the person's own
+ * mail, which takes the colour of the window.
+ */
+export function avatarOf(from: string | null): { letter: string; tone: AvatarTone } {
+  if (from === null) return { letter: 'Y', tone: 'accent' }
+  const name = senderName(from)
+  const first = [...name].find((char) => /[\p{L}\p{N}]/u.test(char)) ?? '?'
+  let hash = 0
+  for (const char of from.toLowerCase()) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 9973
+  return { letter: first.toUpperCase(), tone: AVATAR_TONES[hash % AVATAR_TONES.length] ?? 'blue' }
+}
+
 /** A short date for a list: the time today, the day this year, otherwise the full date. */
 export function formatListDate(epochMs: number | null, now = new Date()): string {
   if (epochMs === null) return ''

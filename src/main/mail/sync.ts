@@ -35,19 +35,21 @@ export async function runSync(options: SyncOptions): Promise<void> {
   if (!state || state.phase === 'done') return
 
   if (state.phase === 'listing') {
+    // A check for new mail lists only from where the stored mail ends.
+    const afterEpoch = state.listAfter ?? state.afterEpoch
     let pageToken = state.pageToken
     do {
       signal.throwIfAborted()
       let page
       try {
-        page = await client.listMessages({ afterEpoch: state.afterEpoch, pageToken })
+        page = await client.listMessages({ afterEpoch, pageToken })
       } catch (err) {
         // A saved page token can go stale between runs. Listing again from the
         // start is safe because known messages are skipped.
         if (pageToken && err instanceof GmailApiError && err.status === 400) {
           pageToken = null
           store.setPageToken(accountId, null)
-          page = await client.listMessages({ afterEpoch: state.afterEpoch, pageToken })
+          page = await client.listMessages({ afterEpoch, pageToken })
         } else {
           throw err
         }
