@@ -33,6 +33,22 @@ export type ConnectResult =
   | { ok: true; account: Account }
   | { ok: false; code: ConnectErrorCode; message: string }
 
+/**
+ * Which Google Cloud OAuth client sign-in goes through: the person's own, the
+ * one this build came with, or none yet.
+ */
+export interface GoogleClientInfo {
+  source: 'own' | 'built-in' | 'none'
+  /** The ID of the person's own client. Null for the other sources. */
+  clientId: string | null
+  /** Whether this build came with a client to fall back on. */
+  hasBuiltIn: boolean
+}
+
+export type GoogleClientResult =
+  | { ok: true; info: GoogleClientInfo }
+  | { ok: false; message: string }
+
 /** What could be learned about this computer, used to pick a model size. */
 export interface HardwareSummary {
   platform: string
@@ -145,6 +161,11 @@ export interface InhouseApi {
   connectGmail(): Promise<ConnectResult>
   /** Aborts a sign-in started with `connectGmail`. */
   cancelConnect(): Promise<void>
+  getGoogleClient(): Promise<GoogleClientInfo>
+  /** Uses the person's own Google client for sign-in. Refused while a mailbox is connected. */
+  saveGoogleClient(clientId: string, clientSecret: string): Promise<GoogleClientResult>
+  /** Forgets the person's own client. Refused while a mailbox is connected. */
+  removeGoogleClient(): Promise<GoogleClientResult>
 
   /** The model that is downloaded and ready, or null. */
   getInstalledModel(): Promise<InstalledModel | null>
@@ -198,6 +219,9 @@ export const IPC = {
   removeAccount: 'accounts:remove',
   connectGmail: 'gmail:connect',
   cancelConnect: 'gmail:cancel-connect',
+  getGoogleClient: 'google-client:get',
+  saveGoogleClient: 'google-client:save',
+  removeGoogleClient: 'google-client:remove',
   getInstalledModel: 'models:installed',
   getModelRecommendations: 'models:recommendations',
   downloadModel: 'models:download',

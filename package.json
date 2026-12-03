@@ -4,25 +4,29 @@
   "private": true,
   "description": "Desktop mail client with local LLM filtering and analysis",
   "license": "MIT",
+  "author": "Ziv Perry",
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "install-electron",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
     "start": "electron-vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "release:mac": "APPLE_KEYCHAIN_PROFILE=inhouse-notary npm run dist:mac"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "^3.0.1",
+    "@solidjs/web": "^2.0.4",
     "@types/node": "^24.19.4",
     "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "solid-js": "^2.0.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.1"
   },
   "dependencies": {
-    "@solidjs/web": "^2.0.4",
-    "node-llama-cpp": "^3.22.4",
-    "solid-js": "^2.0.4"
+    "node-llama-cpp": "^3.22.4"
   }
 }

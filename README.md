@@ -12,8 +12,10 @@ mail using those answers.
 Your mail is read from Gmail and stays on your computer. No mail text is sent
 to any AI service: the model is a file on your disk and runs in a local process.
 
-**Status: early development.** It runs from source only; there is no installer.
-It has been used on macOS with Apple Silicon and on nothing else so far.
+**Status: early development.** It has been used on macOS with Apple Silicon and
+on nothing else so far. Builds for that platform, when one has been published,
+are on the [Releases](https://github.com/ziv/inhouse/releases) page; otherwise
+run it from source.
 
 ## Contents
 
@@ -22,7 +24,8 @@ It has been used on macOS with Apple Silicon and on nothing else so far.
 - [What the model is asked](#what-the-model-is-asked)
 - [Requirements](#requirements)
 - [Google Cloud setup](#google-cloud-setup)
-- [Run it](#run-it)
+- [Run it from source](#run-it-from-source)
+- [Packaging a build](#packaging-a-build)
 - [Models](#models)
 - [Where your data lives](#where-your-data-lives)
 - [Speed and limits](#speed-and-limits)
@@ -91,7 +94,7 @@ Knowing this is useful before you ask for something.
 - **Attachments are listed, not opened.** You see file names and sizes. The
   files are not downloaded.
 - **Gmail only.** No Outlook, IMAP or other providers.
-- **No installer and no automatic updates.**
+- **No automatic updates.** A newer build has to be downloaded by hand.
 - **Not tested on Windows, Linux or Intel Macs.**
 
 ## What the model is asked
@@ -120,18 +123,40 @@ The exact wording of the questions is in
 
 ## Requirements
 
+To use a downloaded build:
+
 - **A Google account with Gmail**, the one whose mail you want to read.
-- **A Google Cloud project** with your own OAuth client. It is free, and the
-  setup is described [below](#google-cloud-setup). Inhouse does not ship with
-  shared credentials, so everyone who runs it uses their own.
-- **Node.js** 22.12 or later (20.19 or later also works), with npm.
 - **Memory and disk for a model**: at least 8 GB of memory and about 3 GB of
   free disk for the smallest one. See [Models](#models).
-- **macOS on Apple Silicon** is the only platform it has been run on.
+- **macOS on Apple Silicon.** It is the only platform builds are made for.
+
+To run it from source, also:
+
+- **Node.js** 22.12 or later (20.19 or later also works), with npm.
+- **A Google Cloud project** with your own OAuth client. It is free, and the
+  setup is described [below](#google-cloud-setup).
+
+### Which Google client sign-in goes through
+
+Signing in to Google always goes through a Google Cloud "OAuth client", which
+tells Google which app is asking.
+
+- **A downloaded build comes with one**, so there is nothing to set up. That
+  client has not been verified by Google: sign-in shows a "Google hasn't
+  verified this app" page, and Google limits how many people can use it.
+- **You can use your own instead.** On the connect screen, choose
+  *Use your own Google client* and enter the client ID and secret from the
+  setup below. Do this if sign-in with the built-in one is refused, or if you
+  would rather not depend on someone else's Google project.
+- **From source there is no built-in one** unless you put yours in `.env`.
+
+The client can be changed only while no mailbox is connected, because a
+mailbox's sign-in works only with the client it was made through.
 
 ## Google Cloud setup
 
-You do this once. It takes about ten minutes in the
+This is needed when you run from source, or when you want a downloaded build to
+sign in through your own client. You do it once. It takes about ten minutes in the
 [Google Cloud console](https://console.cloud.google.com/). Google renames the
 pages in this area from time to time, so the names below may differ slightly.
 
@@ -148,15 +173,19 @@ pages in this area from time to time, so the names below may differ slightly.
    `https://www.googleapis.com/auth/gmail.messages.readonly`
 5. **Create the OAuth client**: Clients → Create client → Application type
    **Desktop app**. Copy the client ID and the client secret.
-6. **Give them to Inhouse.** In the project folder, copy `.env.example` to
-   `.env` and fill in the two values:
+6. **Give them to Inhouse**, in one of two ways:
+   - *In the app:* on the connect screen, choose *Use your own Google client*
+     and enter the two values. They are kept on your computer, the secret
+     encrypted.
+   - *From source:* in the project folder, copy `.env.example` to `.env` and
+     fill in the two values. They are then compiled into what you build.
 
-   ```
-   MAIN_VITE_GOOGLE_CLIENT_ID=...
-   MAIN_VITE_GOOGLE_CLIENT_SECRET=...
-   ```
+     ```
+     MAIN_VITE_GOOGLE_CLIENT_ID=...
+     MAIN_VITE_GOOGLE_CLIENT_SECRET=...
+     ```
 
-   `.env` is ignored by git. Do not commit it.
+     `.env` is ignored by git. Do not commit it.
 
 ### The scope Inhouse asks for
 
@@ -177,7 +206,7 @@ app read mail.
 - Publishing the app to everyone would require Google's verification for
   access to Gmail. For personal use, Testing is enough.
 
-## Run it
+## Run it from source
 
 ```bash
 npm install
@@ -199,6 +228,40 @@ npm start
 ```
 
 `npm run typecheck` checks the types without building.
+
+## Packaging a build
+
+For making a build that others can download. macOS on Apple Silicon only.
+
+```bash
+npm run dist:mac
+```
+
+This builds the app and packages it into `dist/` as a `.dmg` and a `.zip`,
+signed with the "Developer ID Application" certificate in your keychain.
+
+```bash
+npm run release:mac
+```
+
+The same, and it also sends the app to Apple for notarization, so that macOS
+opens it without a warning. It expects notarization credentials saved in the
+keychain under the name `inhouse-notary`:
+
+```bash
+xcrun notarytool store-credentials "inhouse-notary" --apple-id "YOUR_APPLE_ID" --team-id "YOUR_TEAM_ID"
+```
+
+Things to know before handing a build to someone:
+
+- **The Google client in your `.env` is compiled into the build**, and anyone
+  who has the build can read it out. That is how desktop apps work with Google,
+  but it means the build signs people in through *your* Google Cloud project.
+  Build without a `.env` to make a build that asks each person for their own.
+- **Without a Developer ID certificate** the build is not signed in a way macOS
+  accepts from a download, and people will have to override Gatekeeper to open
+  it.
+- Packaging settings are in [electron-builder.yml](electron-builder.yml).
 
 ## Models
 
@@ -237,6 +300,7 @@ Everything is in one folder:
 | --- | --- |
 | `mail.sqlite` | Your downloaded mail and the model's answers. **Not encrypted.** |
 | `accounts.json` | The connected mailbox and its sign-in tokens, encrypted with your system's keychain |
+| `google-client.json` | Your own Google client, if you entered one; the secret is encrypted the same way |
 | `models/` | The downloaded model file |
 
 To remove everything, disconnect the mailbox in the app and delete the folder.

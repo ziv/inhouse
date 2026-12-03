@@ -1,13 +1,43 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { IPC, type Account, type ConnectResult } from '../shared/types'
+import {
+  IPC,
+  type Account,
+  type ConnectResult,
+  type GoogleClientInfo,
+  type GoogleClientResult
+} from '../shared/types'
 import { getCredentials, listAccounts, removeAccount, saveAccount } from './accounts/store'
-import { getGoogleOAuthConfig } from './config'
+import {
+  getGoogleClientInfo,
+  getGoogleOAuthConfig,
+  removeOwnGoogleClient,
+  saveOwnGoogleClient
+} from './config'
 import { toConnectFailure } from './errors'
 import { deleteMailFor } from './mail/ipc'
 import { checkGmailAccess } from './providers/gmail/api'
 import { authorizeGmail, revokeGmailToken, type GmailTokens } from './providers/gmail/oauth'
 
 let pendingConnect: AbortController | null = null
+
+/**
+ * A mailbox's sign-in only works with the client it was made through, so the
+ * client can be changed only while no mailbox is connected.
+ */
+function changeGoogleClient(change: () => void): GoogleClientResult {
+  if (pendingConnect) {
+    return { ok: false, message: 'Finish or cancel the sign-in first.' }
+  }
+  if (listAccounts().length > 0) {
+    return { ok: false, message: 'Disconnect the mailbox before changing the Google client.' }
+  }
+  try {
+    change()
+    return { ok: true, info: getGoogleClientInfo() }
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Something went wrong.' }
+  }
+}
 
 export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.listAccounts, (): Account[] => listAccounts())
@@ -35,7 +65,7 @@ export function registerIpcHandlers(): void {
         ok: false,
         code: 'not_configured',
         message:
-          'The Google OAuth client is not configured. Copy .env.example to .env, fill in the client ID and secret, and restart the app.'
+          'This copy of Inhouse has no Google client to sign in with. Enter the client ID and secret of your own Google Cloud OAuth client to continue.'
       }
     }
 
@@ -64,6 +94,24 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.cancelConnect, (): void => {
     pendingConnect?.abort()
   })
+
+  ipcMain.handle(IPC.getGoogleClient, (): GoogleClientInfo => getGoogleClientInfo())
+
+  ipcMain.handle(
+    IPC.saveGoogleClient,
+    (_event, clientId: unknown, clientSecret: unknown): GoogleClientResult =>
+      changeGoogleClient(() => {
+        if (typeof clientId !== 'string' || typeof clientSecret !== 'string') {
+          throw new Error('Enter both the client ID and the client secret.')
+        }
+        saveOwnGoogleClient(clientId, clientSecret)
+      })
+  )
+
+  ipcMain.handle(
+    IPC.removeGoogleClient,
+    (): GoogleClientResult => changeGoogleClient(removeOwnGoogleClient)
+  )
 
   ipcMain.handle(IPC.quit, (): void => {
     app.quit()

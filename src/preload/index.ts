@@ -8,6 +8,10 @@ const api: InhouseApi = {
   removeAccount: (id) => ipcRenderer.invoke(IPC.removeAccount, id),
   connectGmail: () => ipcRenderer.invoke(IPC.connectGmail),
   cancelConnect: () => ipcRenderer.invoke(IPC.cancelConnect),
+  getGoogleClient: () => ipcRenderer.invoke(IPC.getGoogleClient),
+  saveGoogleClient: (clientId, clientSecret) =>
+    ipcRenderer.invoke(IPC.saveGoogleClient, clientId, clientSecret),
+  removeGoogleClient: () => ipcRenderer.invoke(IPC.removeGoogleClient),
 
   getInstalledModel: () => ipcRenderer.invoke(IPC.getInstalledModel),
   getModelRecommendations: () => ipcRenderer.invoke(IPC.getModelRecommendations),

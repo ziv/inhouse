@@ -23,8 +23,8 @@ Do not include real mail or real tokens. A made-up message that triggers the
 problem is enough.
 
 This is a project in early development, maintained in spare time. Expect a
-first answer within a week. There are no released versions yet, so fixes land
-on `main` and only the latest `main` is supported.
+first answer within a week. Fixes land on `main`; only the latest `main` and the
+latest published build are supported.
 
 ### What counts
 
@@ -81,6 +81,8 @@ this project. Mail text is never sent to an AI service; the model runs locally.
 - The refresh and access tokens are encrypted with the operating system's
   keychain (Electron `safeStorage`) before they are written, and the file is
   readable by your user only.
+- A Google client you enter yourself is kept the same way: the secret
+  encrypted, the file readable by your user only.
 - If the system has no secure storage, the app refuses to save credentials
   rather than writing them in the clear.
 
@@ -127,13 +129,20 @@ Be aware of these before trusting the app with your mail.
 - **Backups and sync folders** copy the database like any other file. If your
   home folder is backed up to a cloud service, so is your mail.
 - **The OAuth client secret is not a secret** in an app of this kind, as Google
-  itself documents for installed apps; PKCE is what protects the sign-in. Your
-  `.env` values are built into the app when you build it, so do not hand a
-  build to someone unless you mean to share that client.
+  itself documents for installed apps; PKCE is what protects the sign-in. A
+  build carries the client it was built with, and anyone who has the build can
+  read it out. With it, another program could show Google's consent page under
+  this app's name; it still gets nothing unless the person signs in and agrees.
+  If you would rather not rely on a shared client, enter your own on the
+  connect screen.
 - **The model's answers can be wrong**, and can be steered by the content of a
   message. Do not rely on them alone for anything that matters.
-- **No signed builds.** There are no released binaries. You run the source you
-  checked out, with the dependencies npm installs.
+- **Builds are only as trustworthy as where you got them.** A build from this
+  repository's Releases page is signed with the maintainer's Apple Developer ID
+  and notarized by Apple. A build from anywhere else may carry a different
+  Google client or different code. Building from source is always possible.
+- **No automatic updates**, so a fix reaches you only when you download a newer
+  build or pull the source.
 
 ## Removing your data
 
