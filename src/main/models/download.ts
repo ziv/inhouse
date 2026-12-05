@@ -3,6 +3,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { rename, rm, stat } from 'node:fs/promises'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { net } from 'electron'
 
 // This file deliberately imports nothing from Electron or the rest of the app,
 // so the download logic can be exercised with plain Node.
@@ -83,14 +84,14 @@ async function fetchInto(part: string, have: number, request: DownloadRequest): 
   const headers: Record<string, string> = { 'Accept-Encoding': 'identity' }
   if (have > 0) headers.Range = `bytes=${have}-`
 
-  let response = await fetch(request.url, { headers, signal: request.signal })
+  let response = await net.fetch(request.url, { headers, signal: request.signal })
 
   // The partial file no longer lines up with what the server has: start over.
   if (have > 0 && response.status === 416) {
     await response.body?.cancel()
     await rm(part, { force: true })
     have = 0
-    response = await fetch(request.url, {
+    response = await net.fetch(request.url, {
       headers: { 'Accept-Encoding': 'identity' },
       signal: request.signal
     })
